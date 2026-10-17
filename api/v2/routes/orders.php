@@ -43,6 +43,14 @@ route('PATCH', '/orders/{id}/status', function (array $params) {
     (new \App\Controllers\OrderController())->updateStatus((int) $params['id']);
 });
 
+route('PUT', '/orders/{id}', function (array $params) {
+    (new \App\Controllers\OrderController())->edit((int) $params['id']);
+});
+
+route('POST', '/orders/{id}/edit', function (array $params) {
+    (new \App\Controllers\OrderController())->edit((int) $params['id']);
+});
+
 route('POST', '/orders/{id}/accept', function (array $params) {
     (new \App\Controllers\OrderController())->accept((int) $params['id']);
 });

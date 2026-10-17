@@ -862,4 +862,254 @@ class OrderService
     {
         return OrderRepository::getDashboardSummary();
     }
+
+    /**
+     * Edit an existing order (items, quantities, details) with transactional inventory delta reconciliation.
+     * Admin / Super Admin only.
+     *
+     * @param int   $orderId  Order ID
+     * @param array $input    New payload (items, customer_name, customer_phone, order_type, delivery_address, notes, edit_reason, packaging_quantity)
+     * @param array $authUser Administrator performing the edit
+     * @return array
+     */
+    public function editOrder(int $orderId, array $input, array $authUser): array
+    {
+        $db = Database::getConnection();
+        $db->beginTransaction();
+
+        try {
+            // 1. Lock order for update
+            $order = OrderRepository::findWithLock($orderId);
+            if (!$order) {
+                $db->rollBack();
+                return ['success' => false, 'message' => 'Order not found', 'code' => 404];
+            }
+
+            $currentStatus = $order['order_status'];
+            if ($currentStatus === 'cancelled' || $currentStatus === 'rejected') {
+                $db->rollBack();
+                return ['success' => false, 'message' => "Cannot edit an order that has been {$currentStatus}", 'code' => 400];
+            }
+
+            $itemsInput = $input['items'] ?? [];
+            if (empty($itemsInput) || !is_array($itemsInput)) {
+                $db->rollBack();
+                return ['success' => false, 'message' => 'Order must contain at least one item', 'code' => 400];
+            }
+
+            // 2. Load existing order items to compute inventory deltas
+            $existingItems = OrderRepository::getOrderItemsBatch([$orderId])[$orderId] ?? [];
+            $oldItemMap = [];
+            foreach ($existingItems as $oldItem) {
+                $mId = (int) ($oldItem['menu_item_id'] ?? 0);
+                if ($mId > 0) {
+                    $oldItemMap[$mId] = ($oldItemMap[$mId] ?? 0) + (float) $oldItem['quantity'];
+                }
+            }
+
+            // 3. Process new items and validate menu items & stock
+            $newItemMap = [];
+            $itemsToProcess = [];
+            $totalAmount = 0.00;
+
+            foreach ($itemsInput as $itemInput) {
+                $menuItemId = (int) ($itemInput['menu_item_id'] ?? $itemInput['id'] ?? 0);
+                $qtyOrdered = (int) ($itemInput['quantity'] ?? 0);
+
+                if ($qtyOrdered <= 0) {
+                    continue; // Skip zero quantity items
+                }
+
+                if ($menuItemId > 0) {
+                    $menuItem = MenuRepository::findByIdForUpdate($menuItemId);
+                    if (!$menuItem) {
+                        $db->rollBack();
+                        return ['success' => false, 'message' => "Menu item not found: ID {$menuItemId}", 'code' => 404];
+                    }
+
+                    if ($menuItem['status'] === 'disabled') {
+                        $db->rollBack();
+                        return ['success' => false, 'message' => "Item '{$menuItem['name']}' is currently disabled", 'code' => 400];
+                    }
+
+                    $itemPrice = (float) $menuItem['price'];
+                    $itemName = $menuItem['name'];
+                    $requiresPackaging = (bool) ($menuItem['requires_packaging'] ?? true);
+                    $newItemMap[$menuItemId] = ($newItemMap[$menuItemId] ?? 0) + $qtyOrdered;
+                } else {
+                    // Custom non-inventory item
+                    $itemPrice = (float) ($itemInput['unit_price'] ?? $itemInput['price'] ?? 0);
+                    $itemName = Sanitizer::clean($itemInput['item_name'] ?? $itemInput['name'] ?? 'Custom Item');
+                    $requiresPackaging = true;
+                }
+
+                $itemSubtotal = round($itemPrice * $qtyOrdered, 2);
+                $totalAmount += $itemSubtotal;
+
+                $itemsToProcess[] = [
+                    'menu_item_id'       => $menuItemId > 0 ? $menuItemId : null,
+                    'item_name'          => $itemName,
+                    'quantity'           => $qtyOrdered,
+                    'unit_price'         => $itemPrice,
+                    'subtotal'           => $itemSubtotal,
+                    'requires_packaging' => $requiresPackaging,
+                    'notes'              => isset($itemInput['notes']) ? Sanitizer::clean($itemInput['notes']) : null,
+                ];
+            }
+
+            if (empty($itemsToProcess)) {
+                $db->rollBack();
+                return ['success' => false, 'message' => 'Order must contain at least one valid item with quantity greater than 0', 'code' => 400];
+            }
+
+            // 4. Compute stock deltas and verify availability
+            $allMenuIds = array_unique(array_merge(array_keys($oldItemMap), array_keys($newItemMap)));
+            $toDeduct = [];
+            $toRestore = [];
+
+            foreach ($allMenuIds as $mId) {
+                $oldQty = $oldItemMap[$mId] ?? 0.0;
+                $newQty = $newItemMap[$mId] ?? 0.0;
+                $delta = $newQty - $oldQty;
+
+                if ($delta > 0) {
+                    $toDeduct[] = [
+                        'menu_item_id' => $mId,
+                        'quantity'     => $delta,
+                    ];
+                } elseif ($delta < 0) {
+                    $toRestore[] = [
+                        'menu_item_id' => $mId,
+                        'quantity'     => abs($delta),
+                    ];
+                }
+            }
+
+            // Check availability for increased items
+            if (!empty($toDeduct)) {
+                $avail = InventoryService::checkAvailability($toDeduct);
+                if (!$avail['available']) {
+                    $db->rollBack();
+                    return [
+                        'success' => false,
+                        'message' => $avail['errors'][0]['message'] ?? 'Insufficient inventory stock for edited items',
+                        'code'    => 400,
+                    ];
+                }
+            }
+
+            // 5. Apply inventory adjustments
+            $orderNumber = $order['order_number'];
+            $adminId = (int) $authUser['id'];
+
+            if (!empty($toDeduct)) {
+                InventoryService::deductStock($toDeduct, "ORDER_EDIT_{$orderNumber}", $adminId);
+            }
+
+            if (!empty($toRestore)) {
+                InventoryService::restoreStock($toRestore, "ORDER_EDIT_{$orderNumber}", $adminId);
+            }
+
+            // 6. Authoritative Pricing Calculation via PricingService
+            $orderType = $input['order_type'] ?? $order['order_type'] ?? 'pickup';
+            $explicitPackaging = isset($input['packaging_quantity']) ? (int) $input['packaging_quantity'] : null;
+            $deliveryFee = isset($input['delivery_fee']) ? (float) $input['delivery_fee'] : (float) ($order['delivery_fee'] ?? 0.00);
+            $discountAmount = isset($input['discount_amount']) ? (float) $input['discount_amount'] : (float) ($order['discount_amount'] ?? 0.00);
+
+            $pricing = PricingService::calculateOrderTotals(
+                $itemsToProcess,
+                $order['source'],
+                $explicitPackaging,
+                $deliveryFee,
+                $discountAmount
+            );
+
+            // 7. Update Order Header
+            $editReason = !empty($input['edit_reason']) ? Sanitizer::clean($input['edit_reason']) : 'Order items updated by Admin';
+
+            OrderRepository::updateAmendedOrder($orderId, [
+                'customer_name'        => Sanitizer::clean($input['customer_name'] ?? $order['customer_name'] ?? ''),
+                'customer_phone'       => Sanitizer::clean($input['customer_phone'] ?? $order['customer_phone'] ?? ''),
+                'order_type'           => $orderType,
+                'subtotal'             => $pricing['subtotal'],
+                'packaging_quantity'   => $pricing['packaging_quantity'],
+                'packaging_unit_price' => $pricing['packaging_unit_price'],
+                'packaging_fee'        => $pricing['packaging_fee'],
+                'delivery_fee'         => $pricing['delivery_fee'],
+                'discount_amount'      => $pricing['discount_amount'],
+                'total'                => $pricing['grand_total'],
+                'delivery_address'     => isset($input['delivery_address']) ? Sanitizer::clean($input['delivery_address']) : $order['delivery_address'],
+                'notes'                => isset($input['notes']) ? Sanitizer::clean($input['notes']) : $order['notes'],
+                'edited_by'            => $adminId,
+                'edit_reason'          => $editReason,
+                'prev_total'           => (float) $order['total'],
+            ]);
+
+            // 8. Replace Order Items
+            OrderRepository::replaceOrderItems($orderId, $itemsToProcess);
+
+            // 9. Financial discrepancy calculation
+            $previousTotal = (float) $order['total'];
+            $newTotal = (float) $pricing['grand_total'];
+            $priceDiff = round($newTotal - $previousTotal, 2);
+
+            $db->commit();
+
+            // 10. Notifications & Audit Logs (post-commit)
+            try {
+                $adminName = $authUser['full_name'] ?? 'Admin';
+                
+                // Notify cashier who created the order or cashier role
+                $notifyMsg = "Order #{$orderNumber} was amended by {$adminName}. Reason: {$editReason}. New Total: ₦" . number_format($newTotal, 2);
+                if ($priceDiff > 0) {
+                    $notifyMsg .= " (Balance Due: ₦" . number_format($priceDiff, 2) . ")";
+                } elseif ($priceDiff < 0) {
+                    $notifyMsg .= " (Refund Due: ₦" . number_format(abs($priceDiff), 2) . ")";
+                }
+
+                if (!empty($order['cashier_id'])) {
+                    NotificationService::toUser((int) $order['cashier_id'], 'Order Edited by Admin', $notifyMsg, NOTIFY_ORDER);
+                } else {
+                    NotificationService::toRole(ROLE_CASHIER, 'Order Edited by Admin', $notifyMsg, NOTIFY_ORDER);
+                }
+
+                // If in kitchen pipeline (accepted or preparing), notify kitchen
+                if (in_array($currentStatus, ['accepted', 'preparing'], true)) {
+                    NotificationService::toRole(ROLE_KITCHEN, 'Order Items Updated', "Order #{$orderNumber} items were modified by {$adminName}.", NOTIFY_ORDER);
+                }
+
+                // Audit log
+                AuditService::log(
+                    'order.edited',
+                    'order',
+                    (string) $orderId,
+                    "Order #{$orderNumber} edited by {$adminName}. Old Total: ₦{$previousTotal}, New Total: ₦{$newTotal}. Reason: {$editReason}"
+                );
+            } catch (\Throwable $ne) {
+                error_log("Post-order-edit notification error: " . $ne->getMessage());
+            }
+
+            // Return updated order
+            $freshOrder = OrderRepository::findById($orderId);
+            if ($freshOrder) {
+                $freshOrder['items'] = OrderRepository::getOrderItemsBatch([$orderId])[$orderId] ?? [];
+            }
+
+            return [
+                'success' => true,
+                'message' => 'Order updated successfully',
+                'data'    => [
+                    'order'          => $freshOrder,
+                    'price_diff'     => $priceDiff,
+                    'previous_total' => $previousTotal,
+                    'new_total'      => $newTotal,
+                ],
+            ];
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
+    }
 }

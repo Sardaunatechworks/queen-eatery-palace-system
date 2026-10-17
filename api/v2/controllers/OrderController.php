@@ -284,4 +284,35 @@ class OrderController
         $summary = $this->orderService->getDashboardSummary();
         Response::success($summary, 'Dashboard summary loaded');
     }
+
+    /**
+     * PUT /api/v2/orders/{id} — Edit an existing order (Admin only).
+     */
+    public function edit(int $id): void
+    {
+        AuthMiddleware::verify();
+        RoleMiddleware::requireRole([ROLE_SUPER_ADMIN, ROLE_ADMIN]);
+
+        $authUser = $_REQUEST['auth_user'];
+        $input = $_REQUEST['json_input'] ?? [];
+
+        $validator = new Validator();
+        $validator->required($input, 'items', 'Order items')
+                  ->isArray($input, 'items', 'Order items');
+
+        if ($validator->fails()) {
+            Response::error($validator->firstError(), 400, $validator->errors());
+            return;
+        }
+
+        $result = $this->orderService->editOrder($id, $input, $authUser);
+
+        if (!$result['success']) {
+            $code = $result['code'] ?? 400;
+            Response::error($result['message'], $code);
+            return;
+        }
+
+        Response::success($result['data'], $result['message']);
+    }
 }

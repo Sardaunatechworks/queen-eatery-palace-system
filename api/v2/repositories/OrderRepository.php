@@ -114,11 +114,13 @@ class OrderRepository
                    u.phone AS customer_user_phone,
                    c.full_name AS cashier_name,
                    rt.name AS table_label,
-                   rt.table_number AS rt_table_number
+                   rt.table_number AS rt_table_number,
+                   ed.full_name AS editor_name
             FROM orders o
             LEFT JOIN users u ON o.customer_id = u.id
             LEFT JOIN users c ON o.cashier_id = c.id
             LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+            LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE {$whereClause}
             ORDER BY o.created_at DESC
             LIMIT :limit OFFSET :offset
@@ -156,11 +158,13 @@ class OrderRepository
                    u.phone AS customer_user_phone,
                    c.full_name AS cashier_name,
                    rt.name AS table_label,
-                   rt.table_number AS rt_table_number
+                   rt.table_number AS rt_table_number,
+                   ed.full_name AS editor_name
             FROM orders o
             LEFT JOIN users u ON o.customer_id = u.id
             LEFT JOIN users c ON o.cashier_id = c.id
             LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+            LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.order_status IN ("submitted", "pending", "accepted", "preparing", "ready", "served")
               AND (
                   o.source = "qr_guest"
@@ -193,11 +197,13 @@ class OrderRepository
                    u.phone AS customer_user_phone,
                    c.full_name AS cashier_name,
                    rt.name AS table_label,
-                   rt.table_number AS rt_table_number
+                   rt.table_number AS rt_table_number,
+                   ed.full_name AS editor_name
             FROM orders o
             LEFT JOIN users u ON o.customer_id = u.id
             LEFT JOIN users c ON o.cashier_id = c.id
             LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+            LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.order_status IN ("accepted", "preparing")
             ORDER BY o.created_at ASC
         ');
@@ -223,11 +229,13 @@ class OrderRepository
                    u.phone AS customer_user_phone,
                    c.full_name AS cashier_name,
                    rt.name AS table_label,
-                   rt.table_number AS rt_table_number
+                   rt.table_number AS rt_table_number,
+                   ed.full_name AS editor_name
             FROM orders o
             LEFT JOIN users u ON o.customer_id = u.id
             LEFT JOIN users c ON o.cashier_id = c.id
             LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+            LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.id = :id
             LIMIT 1
         ');
@@ -255,11 +263,13 @@ class OrderRepository
                    u.phone AS customer_user_phone,
                    c.full_name AS cashier_name,
                    rt.name AS table_label,
-                   rt.table_number AS rt_table_number
+                   rt.table_number AS rt_table_number,
+                   ed.full_name AS editor_name
             FROM orders o
             LEFT JOIN users u ON o.customer_id = u.id
             LEFT JOIN users c ON o.cashier_id = c.id
             LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+            LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.order_number = :num
             LIMIT 1
         ');
@@ -451,6 +461,105 @@ class OrderRepository
     }
 
     /**
+     * Replace all order items for an order atomically.
+     */
+    public static function replaceOrderItems(int $orderId, array $items): void
+    {
+        $db = Database::getConnection();
+        $delStmt = $db->prepare('DELETE FROM order_items WHERE order_id = :order_id');
+        $delStmt->execute(['order_id' => $orderId]);
+
+        self::createOrderItems($orderId, $items);
+    }
+
+    /**
+     * Update order details when an order is amended by an administrator.
+     */
+    public static function updateAmendedOrder(int $id, array $data): void
+    {
+        $db = Database::getConnection();
+
+        $sql = '
+            UPDATE orders
+            SET customer_name = :customer_name,
+                customer_phone = :customer_phone,
+                order_type = :order_type,
+                subtotal = :subtotal,
+                packaging_quantity = :packaging_quantity,
+                packaging_unit_price = :packaging_unit_price,
+                packaging_fee = :packaging_fee,
+                delivery_fee = :delivery_fee,
+                discount_amount = :discount_amount,
+                total = :total,
+                delivery_address = :delivery_address,
+                notes = :notes,
+                is_edited = 1,
+                edited_by = :edited_by,
+                edited_at = NOW(),
+                edit_reason = :edit_reason,
+                original_total = COALESCE(original_total, :prev_total),
+                updated_at = NOW()
+            WHERE id = :id
+        ';
+
+        try {
+            $stmt = $db->prepare($sql);
+            $stmt->execute([
+                'customer_name'        => $data['customer_name'] ?? null,
+                'customer_phone'       => $data['customer_phone'] ?? null,
+                'order_type'           => $data['order_type'] ?? 'pickup',
+                'subtotal'             => $data['subtotal'],
+                'packaging_quantity'   => $data['packaging_quantity'] ?? 0,
+                'packaging_unit_price' => $data['packaging_unit_price'] ?? 0.00,
+                'packaging_fee'        => $data['packaging_fee'] ?? 0.00,
+                'delivery_fee'         => $data['delivery_fee'] ?? 0.00,
+                'discount_amount'      => $data['discount_amount'] ?? 0.00,
+                'total'                => $data['total'],
+                'delivery_address'     => $data['delivery_address'] ?? null,
+                'notes'                => $data['notes'] ?? null,
+                'edited_by'            => $data['edited_by'] ?? null,
+                'edit_reason'          => $data['edit_reason'] ?? null,
+                'prev_total'           => $data['prev_total'] ?? $data['total'],
+                'id'                   => $id,
+            ]);
+        } catch (\PDOException $e) {
+            // Self-healing: if columns do not exist yet, add them and retry
+            if (str_contains($e->getMessage(), 'Unknown column') || str_contains($e->getMessage(), 'is_edited')) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_by INT UNSIGNED NULL DEFAULT NULL AFTER is_edited");
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_at DATETIME NULL DEFAULT NULL AFTER edited_by");
+                    $db->exec("ALTER TABLE orders ADD COLUMN edit_reason VARCHAR(500) NULL DEFAULT NULL AFTER edited_at");
+                    $db->exec("ALTER TABLE orders ADD COLUMN original_total DECIMAL(12, 2) NULL DEFAULT NULL AFTER edit_reason");
+                    $stmt = $db->prepare($sql);
+                    $stmt->execute([
+                        'customer_name'        => $data['customer_name'] ?? null,
+                        'customer_phone'       => $data['customer_phone'] ?? null,
+                        'order_type'           => $data['order_type'] ?? 'pickup',
+                        'subtotal'             => $data['subtotal'],
+                        'packaging_quantity'   => $data['packaging_quantity'] ?? 0,
+                        'packaging_unit_price' => $data['packaging_unit_price'] ?? 0.00,
+                        'packaging_fee'        => $data['packaging_fee'] ?? 0.00,
+                        'delivery_fee'         => $data['delivery_fee'] ?? 0.00,
+                        'discount_amount'      => $data['discount_amount'] ?? 0.00,
+                        'total'                => $data['total'],
+                        'delivery_address'     => $data['delivery_address'] ?? null,
+                        'notes'                => $data['notes'] ?? null,
+                        'edited_by'            => $data['edited_by'] ?? null,
+                        'edit_reason'          => $data['edit_reason'] ?? null,
+                        'prev_total'           => $data['prev_total'] ?? $data['total'],
+                        'id'                   => $id,
+                    ]);
+                } catch (\Throwable $ex) {
+                    throw $e;
+                }
+            } else {
+                throw $e;
+            }
+        }
+    }
+
+    /**
      * Update order workflow status.
      */
     public static function updateStatus(int $id, string $status): void
@@ -634,5 +743,17 @@ class OrderRepository
         $rec['tableNumber'] = $rec['table_number'];
         $rec['guestName'] = $rec['guest_name'] ?? null;
         $rec['paymentTiming'] = $rec['payment_timing'] ?? 'after_meal';
+        $rec['is_edited'] = !empty($rec['is_edited']);
+        $rec['isEdited'] = $rec['is_edited'];
+        $rec['edited_by'] = isset($rec['edited_by']) && $rec['edited_by'] !== null ? (int) $rec['edited_by'] : null;
+        $rec['editedBy'] = $rec['edited_by'];
+        $rec['edited_at'] = $rec['edited_at'] ?? null;
+        $rec['editedAt'] = $rec['edited_at'];
+        $rec['edit_reason'] = $rec['edit_reason'] ?? null;
+        $rec['editReason'] = $rec['edit_reason'];
+        $rec['original_total'] = isset($rec['original_total']) && $rec['original_total'] !== null ? (float) $rec['original_total'] : null;
+        $rec['originalTotal'] = $rec['original_total'];
+        $rec['editor_name'] = $rec['editor_name'] ?? null;
+        $rec['editorName'] = $rec['editor_name'];
     }
 }
