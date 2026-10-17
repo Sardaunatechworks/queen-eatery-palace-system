@@ -96,6 +96,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     return raw;
   })();
 
+  const isAmended = Boolean(order.is_edited || order.isEdited);
+  const editorName = order.editor_name || order.editorName || 'Administrator';
+  const editReason = order.edit_reason || order.editReason || '';
+  const originalTotal = order.original_total !== undefined && order.original_total !== null
+    ? Number(order.original_total)
+    : (order.originalTotal !== undefined && order.originalTotal !== null ? Number(order.originalTotal) : null);
+  const priceDiff = originalTotal !== null ? Math.round((grandTotal - originalTotal) * 100) / 100 : 0;
+  const formattedEditDate = (() => {
+    try {
+      const edDate = order.edited_at || order.editedAt;
+      if (!edDate) return '';
+      const d = new Date(typeof edDate === 'string' ? edDate.replace(/-/g, '/') : edDate);
+      return isNaN(d.getTime()) ? '' : format(d, 'dd/MM/yyyy h:mm a');
+    } catch {
+      return '';
+    }
+  })();
+
   // Generate plain text receipt for WhatsApp and Clipboard
   const generateReceiptText = () => {
     const itemsLines =
@@ -106,10 +124,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         )
         .join('\n') || '• 1x Palace Order';
 
+    const amendedTextHeader = isAmended
+      ? `⚠️ *AMENDED RECEIPT COPY (REVISION)*\n` +
+        `✏️ *Edited:* ${formattedEditDate || 'Recently'} by ${editorName}\n` +
+        (editReason ? `📝 *Reason:* ${editReason}\n` : '') +
+        `━━━━━━━━━━━━━━━━━━━━\n`
+      : '';
+
+    const diffLine = isAmended && originalTotal !== null && originalTotal !== grandTotal
+      ? (priceDiff > 0
+          ? `⚠️ *Balance Due:* +${formatNaira(priceDiff)}\n`
+          : `💳 *Refund Due:* -${formatNaira(Math.abs(priceDiff))}\n`)
+      : '';
+
     return `👑 *THE QUEEN'S PALACE EATERY & EVENT HALL*
 Official Customer Receipt
 ━━━━━━━━━━━━━━━━━━━━
-🧾 *Order Ref:* #${orderRef}
+${amendedTextHeader}🧾 *Order Ref:* #${orderRef}
 📅 *Date:* ${formattedDate}
 👤 *Attendant:* ${staffName}
 💳 *Payment:* ${paymentMode.toUpperCase()} (PAID)
@@ -118,8 +149,8 @@ Official Customer Receipt
 ${itemsLines}
 ━━━━━━━━━━━━━━━━━━━━
 💵 *Food Subtotal:* ${formatNaira(foodSubtotal)}
-${packagingFee > 0 ? `📦 *Takeaway Packs (${packagingQty}x):* ${formatNaira(packagingFee)}\n` : ''}💰 *TOTAL PAID:* ${formatNaira(grandTotal)}
-━━━━━━━━━━━━━━━━━━━━
+${packagingFee > 0 ? `📦 *Takeaway Packs (${packagingQty}x):* ${formatNaira(packagingFee)}\n` : ''}💰 *TOTAL:* ${formatNaira(grandTotal)}
+${diffLine}━━━━━━━━━━━━━━━━━━━━
 ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:* ${order.address}\n━━━━━━━━━━━━━━━━━━━━\n` : ''}📍 *Address:* Behind Dutse Emir's House, Opposite Glo Office, Dutse
 📞 *Call:* 0915 529 0102 | WhatsApp: +234 813 554 9195
 ✨ *Thank you for dining with royalty!*`;
@@ -327,6 +358,22 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
       letter-spacing: 0.08em;
     }
 
+    /* Amended Receipt Banner */
+    .amended-banner {
+      font-size: 13px;
+      font-weight: 900;
+      text-align: center;
+      border: 2px dashed #000000;
+      padding: 1.8mm 1mm;
+      margin: 2mm 0;
+      letter-spacing: 0.04em;
+    }
+    .amended-sub {
+      font-size: 10px;
+      font-weight: 700;
+      margin-top: 0.8mm;
+    }
+
     /* Meta rows */
     .meta-row {
       display: flex;
@@ -409,6 +456,14 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
 
   ${tableInfo}
 
+  ${isAmended ? `
+    <div class="amended-banner">
+      *** AMENDED RECEIPT COPY ***
+      <div class="amended-sub">Edited: ${formattedEditDate || formattedDate} by ${editorName}</div>
+      ${editReason ? `<div class="amended-sub">Reason: ${editReason}</div>` : ''}
+    </div>
+  ` : ''}
+
   <div class="dashed"></div>
 
   <div class="section">
@@ -446,6 +501,23 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
       ${packagingLine}
       ${deliveryLine}
       ${discountLine}
+      ${isAmended && originalTotal !== null && originalTotal !== grandTotal ? `
+        <tr>
+          <td>Previous Total:</td>
+          <td class="amount">${formatNaira(originalTotal)}</td>
+        </tr>
+        ${priceDiff > 0 ? `
+          <tr>
+            <td class="bold">BALANCE DUE:</td>
+            <td class="amount bold">+${formatNaira(priceDiff)}</td>
+          </tr>
+        ` : `
+          <tr>
+            <td class="bold">REFUND DUE:</td>
+            <td class="amount bold">-${formatNaira(Math.abs(priceDiff))}</td>
+          </tr>
+        `}
+      ` : ''}
     </tbody>
   </table>
 
@@ -474,7 +546,7 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
   }, [
     orderRef, formattedDate, staffName, paymentMode,
     foodSubtotal, packagingFee, packagingQty, grandTotal,
-    order,
+    order, isAmended, editorName, editReason, originalTotal, priceDiff, formattedEditDate
   ]);
 
   const handlePrint = useCallback(() => {
@@ -681,6 +753,33 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
               </div>
             </div>
 
+            {/* Amended Notice Box */}
+            {isAmended && (
+              <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-3 text-center text-amber-950 space-y-1">
+                <div className="text-xs font-black uppercase tracking-wider text-amber-900">
+                  *** AMENDED RECEIPT COPY ***
+                </div>
+                <p className="text-[10.5px] font-semibold text-amber-800">
+                  Edited {formattedEditDate || 'recently'} by {editorName}
+                </p>
+                {editReason && (
+                  <p className="text-[10px] text-amber-700 italic">
+                    Reason: {editReason}
+                  </p>
+                )}
+                {originalTotal !== null && originalTotal !== grandTotal && (
+                  <div className="pt-1.5 border-t border-amber-200/80 flex items-center justify-between text-[11px] font-bold">
+                    <span>Previous: {formatNaira(originalTotal)}</span>
+                    {priceDiff > 0 ? (
+                      <span className="text-red-700 font-extrabold">Balance Due: +{formatNaira(priceDiff)}</span>
+                    ) : (
+                      <span className="text-emerald-700 font-extrabold">Refund Due: -{formatNaira(Math.abs(priceDiff))}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Receipt Metadata Grid */}
             <div className="border-y border-dashed border-[#D1D5DB] py-3 grid grid-cols-2 gap-y-2.5 text-xs">
               <div className="space-y-0.5">
@@ -763,11 +862,32 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
                 </div>
               )}
 
+              {/* Amendment Financial Comparison (if price changed) */}
+              {isAmended && originalTotal > 0 && Math.abs(priceDiff) >= 1 && (
+                <div className="pt-2 border-t border-dashed border-amber-300 space-y-1">
+                  <div className="flex justify-between items-center text-xs text-stone-500">
+                    <span>Original Total Paid</span>
+                    <span className="line-through tabular-nums">{formatNaira(originalTotal)}</span>
+                  </div>
+                  {priceDiff > 0 ? (
+                    <div className="flex justify-between items-center text-xs font-bold text-red-600 bg-red-50 px-2 py-1.5 rounded-lg border border-red-200">
+                      <span>Balance Due from Customer</span>
+                      <span className="tabular-nums">+{formatNaira(priceDiff)}</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between items-center text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-1.5 rounded-lg border border-emerald-200">
+                      <span>Refund Due to Customer</span>
+                      <span className="tabular-nums">-{formatNaira(Math.abs(priceDiff))}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Total Paid Card */}
               <div className="bg-gradient-to-r from-[#8B1A1A] to-[#6E1111] text-white p-3.5 rounded-xl flex justify-between items-center shadow-md mt-2">
                 <div>
                   <span className="text-[10px] font-bold text-[#FDE68A] uppercase tracking-wider block">
-                    Total Paid
+                    {isAmended ? 'Amended Total' : 'Total Paid'}
                   </span>
                   <span className="text-[10px] text-[#F3F4F6] font-medium">
                     {paymentMode}
@@ -836,6 +956,21 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
               <p className="text-[8px]">0915 529 0102 | WhatsApp: +234 813 554 9195</p>
             </div>
 
+            {/* Amended Banner (Print View) */}
+            {isAmended && (
+              <div className="border border-black p-1 text-center font-bold text-[9px] uppercase tracking-wide space-y-0.5">
+                <div>*** AMENDED RECEIPT COPY ***</div>
+                <div className="text-[8px] font-normal">
+                  Edited by: {editorName} | {formattedEditDate}
+                </div>
+                {editReason && (
+                  <div className="text-[7.5px] font-normal italic lowercase first-letter:uppercase">
+                    Reason: {editReason}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Receipt Metadata */}
             <div className="border-y border-dashed border-black py-1 space-y-0.5 text-[9px]">
               <div className="flex justify-between flex-wrap gap-x-2">
@@ -888,6 +1023,19 @@ ${order.deliveryType === 'delivery' && order.address ? `📍 *Delivery Address:*
                   <span>Takeaway Packs ({packagingQty}x):</span>
                   <span>{formatNaira(packagingFee)}</span>
                 </div>
+              )}
+
+              {isAmended && originalTotal > 0 && Math.abs(priceDiff) >= 1 && (
+                <>
+                  <div className="flex justify-between text-[9px] line-through">
+                    <span>Previous Total:</span>
+                    <span>{formatNaira(originalTotal)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[9px]">
+                    <span>{priceDiff > 0 ? 'BALANCE DUE:' : 'REFUND DUE:'}</span>
+                    <span>{priceDiff > 0 ? `+${formatNaira(priceDiff)}` : `-${formatNaira(Math.abs(priceDiff))}`}</span>
+                  </div>
+                </>
               )}
 
               <div className="flex justify-between font-bold text-[11px] border-t border-dashed border-black pt-1 mt-0.5">

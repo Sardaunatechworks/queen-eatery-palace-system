@@ -3,9 +3,10 @@ import { format } from "date-fns";
 import { formatNaira } from "../../utils/format";
 import { useUI } from "../../context/UIContext";
 import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
-import { Receipt, Truck, ShoppingBag, Utensils, CheckCircle2, XCircle, CreditCard, Banknote, Printer } from "lucide-react";
+import { Receipt, Truck, ShoppingBag, Utensils, CheckCircle2, XCircle, CreditCard, Banknote, Printer, Edit } from "lucide-react";
 import { OrderAcceptanceModal } from "../../components/OrderAcceptanceModal";
 import { ReceiptModal } from "../../components/ReceiptModal";
+import { OrderEditModal } from "../../components/OrderEditModal";
 import { useAuth } from "../../context/AuthContext";
 import type { Order } from "../../types";
 import {
@@ -30,9 +31,11 @@ export const OrdersView: React.FC = () => {
   const [sourceFilter, setSourceFilter] = useState<"all" | "online" | "pos" | "qr">("all");
   const [selectedPendingOrder, setSelectedPendingOrder] = useState<Order | null>(null);
   const [selectedReceiptOrder, setSelectedReceiptOrder] = useState<Order | null>(null);
+  const [selectedEditOrder, setSelectedEditOrder] = useState<Order | null>(null);
   const { showToast, setLoading: setGlobalLoading } = useUI();
   const { profile } = useAuth();
 
+  const canEdit = profile?.role === "super_admin" || profile?.role === "admin";
   const canDelete = profile?.role === "super_admin" || profile?.role === "admin" || !!profile?.permissions?.manageReports;
 
   const fetchOrders = async () => {
@@ -339,13 +342,21 @@ export const OrdersView: React.FC = () => {
               return (
                 <div key={order.id} className="p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-semibold text-stone-900 text-xs">
                         #{order.orderId || String(order.id).slice(0, 8)}
                       </span>
                       {order.table_number && (
                         <span className="px-2 py-0.5 rounded bg-[#8B1A1A] text-[#D4A017] font-black text-[10px] tracking-wider uppercase">
                           {order.table_number}
+                        </span>
+                      )}
+                      {order.is_edited && (
+                        <span
+                          className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300"
+                          title={`Edited by ${order.editor_name || 'Admin'}${order.edit_reason ? `: ${order.edit_reason}` : ''}`}
+                        >
+                          EDITED
                         </span>
                       )}
                     </div>
@@ -387,6 +398,16 @@ export const OrdersView: React.FC = () => {
 
                       <ActionDropdown 
                         items={[
+                          {
+                            label: 'Print / Reprint Receipt',
+                            onClick: () => setSelectedReceiptOrder(order),
+                          },
+                          ...(canEdit ? [
+                            {
+                              label: 'Edit Order',
+                              onClick: () => setSelectedEditOrder(order),
+                            }
+                          ] : []),
                           ...(isSubmitted ? [
                             { label: 'Accept Order', onClick: () => handleAccept(order.id) },
                             { label: 'Reject Order', onClick: () => handleReject(order.id), danger: true },
@@ -450,11 +471,19 @@ export const OrdersView: React.FC = () => {
                     <tr key={order.id} className={`hover:bg-stone-50/60 transition-colors ${isSubmitted ? 'bg-amber-50/30' : ''}`}>
                       {/* Order ID & Table Badge */}
                       <td className="px-4 py-3 font-mono font-semibold text-stone-900">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span>#{order.orderId || String(order.id).slice(0, 8)}</span>
                           {order.table_number && (
                             <span className="px-2 py-0.5 rounded bg-[#8B1A1A] text-[#D4A017] font-black text-[10px] tracking-wider uppercase">
                               {order.table_number}
+                            </span>
+                          )}
+                          {order.is_edited && (
+                            <span
+                              className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300"
+                              title={`Edited by ${order.editor_name || 'Admin'}${order.edit_reason ? `: ${order.edit_reason}` : ''}`}
+                            >
+                              EDITED
                             </span>
                           )}
                         </div>
@@ -524,6 +553,17 @@ export const OrdersView: React.FC = () => {
                             </button>
                           )}
 
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEditOrder(order)}
+                              className="p-1.5 text-stone-500 hover:text-[#8B1E1E] hover:bg-stone-100 rounded-lg transition-colors"
+                              title="Edit Order (Items, Details, Pricing)"
+                            >
+                              <Edit size={15} />
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => setSelectedReceiptOrder(order)}
@@ -539,6 +579,12 @@ export const OrdersView: React.FC = () => {
                                 label: 'Print / Reprint Receipt',
                                 onClick: () => setSelectedReceiptOrder(order),
                               },
+                              ...(canEdit ? [
+                                {
+                                  label: 'Edit Order',
+                                  onClick: () => setSelectedEditOrder(order),
+                                }
+                              ] : []),
                               ...(isSubmitted ? [
                                 { label: 'Accept Order (To Kitchen)', onClick: () => handleAccept(order.id) },
                                 { label: 'Reject Order', onClick: () => handleReject(order.id), danger: true },
@@ -595,6 +641,20 @@ export const OrdersView: React.FC = () => {
           mode="cashier"
           order={selectedReceiptOrder}
           onClose={() => setSelectedReceiptOrder(null)}
+        />
+      )}
+
+      {/* Edit Order Modal (Admin / Super Admin) */}
+      {selectedEditOrder && (
+        <OrderEditModal
+          isOpen={Boolean(selectedEditOrder)}
+          order={selectedEditOrder}
+          onClose={() => setSelectedEditOrder(null)}
+          onOrderUpdated={(updated) => {
+            showToast(`Order #${updated.order_number || updated.orderId} updated successfully`, "success");
+            fetchOrders();
+            setSelectedEditOrder(null);
+          }}
         />
       )}
     </div>

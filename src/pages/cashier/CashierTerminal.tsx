@@ -1183,7 +1183,17 @@ export const CashierTerminal: React.FC = () => {
                       return (
                         <tr key={ord.id} className="hover:bg-stone-50/80 transition-colors">
                           <td className="px-4 py-3 font-mono font-bold text-stone-900">
-                            {orderIdDisplay}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{orderIdDisplay}</span>
+                              {(ord.is_edited || ord.isEdited) && (
+                                <span
+                                  className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 border border-amber-300 tracking-wider"
+                                  title={`Edited by ${ord.editor_name || ord.editorName || 'Admin'}${ord.edit_reason || ord.editReason ? `: ${ord.edit_reason || ord.editReason}` : ''}`}
+                                >
+                                  EDITED
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
                             {dateStr}
@@ -1200,7 +1210,12 @@ export const CashierTerminal: React.FC = () => {
                             </span>
                           </td>
                           <td className="px-4 py-3 font-bold text-stone-900 font-mono whitespace-nowrap">
-                            {formatNaira(totalVal)}
+                            <div>{formatNaira(totalVal)}</div>
+                            {(ord.is_edited || ord.isEdited) && (ord.original_total || ord.originalTotal) && Number(ord.original_total || ord.originalTotal) !== totalVal && (
+                              <div className="text-[10px] font-mono text-stone-400 line-through">
+                                Orig: {formatNaira(Number(ord.original_total || ord.originalTotal))}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <span

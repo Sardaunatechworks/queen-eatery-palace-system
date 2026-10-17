@@ -25,10 +25,17 @@ export const CashierTransactions: React.FC = () => {
           ...order,
           id: order.id,
           orderId: order.order_number,
-          total: order.total_amount,
+          total: order.total_amount ?? order.total,
           deliveryType: order.order_type || 'takeaway',
           address: order.delivery_address,
           paymentStatus: order.payment_status,
+          is_edited: Boolean(order.is_edited || order.isEdited),
+          isEdited: Boolean(order.is_edited || order.isEdited),
+          edited_by: order.edited_by ?? order.editedBy,
+          edited_at: order.edited_at || order.editedAt,
+          edit_reason: order.edit_reason || order.editReason,
+          original_total: order.original_total ?? order.originalTotal,
+          editor_name: order.editor_name || order.editorName,
           createdAt: {
             toDate: () => new Date(order.created_at.replace(/-/g, "/")),
             toMillis: () => new Date(order.created_at.replace(/-/g, "/")).getTime()
@@ -201,7 +208,19 @@ export const CashierTransactions: React.FC = () => {
               ) : (
                 filteredOrders.map(order => (
                   <tr key={order.id} className="hover:bg-gray-50/20 transition-all">
-                    <td className="px-6 py-4 font-mono font-bold text-dark">{order.orderId || String(order.id).slice(0, 8)}</td>
+                    <td className="px-6 py-4 font-mono font-bold text-dark">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{order.orderId || String(order.id).slice(0, 8)}</span>
+                        {order.is_edited && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 border border-amber-300 tracking-wider"
+                            title={`Edited by ${order.editor_name || 'Admin'}${order.edit_reason ? `: ${order.edit_reason}` : ''}`}
+                          >
+                            EDITED
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-6 py-4 font-normal text-gray-400">
                       {order.createdAt?.toDate ? format(order.createdAt.toDate(), "hh:mm a") : "N/A"}
                     </td>
@@ -211,7 +230,19 @@ export const CashierTransactions: React.FC = () => {
                          {order.items?.length || 0} items
                        </span>
                     </td>
-                    <td className="px-6 py-4 text-primary font-bold">{formatNaira(order.total)}</td>
+                    <td className="px-6 py-4 text-primary font-bold">
+                      <div>{formatNaira(order.total)}</div>
+                      {order.is_edited && order.original_total && Number(order.original_total) !== Number(order.total) && (
+                        <div className="text-[10px] font-mono text-stone-400 line-through">
+                          Orig: {formatNaira(order.original_total)}
+                        </div>
+                      )}
+                      {order.is_edited && order.original_total && Number(order.total) > Number(order.original_total) && (
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          Due: +{formatNaira(Number(order.total) - Number(order.original_total))}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-6 py-4">
                        <span className={cn(
                          "text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded",

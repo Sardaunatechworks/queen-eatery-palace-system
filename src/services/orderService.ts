@@ -78,6 +78,18 @@ export function normalizeOrder(order: any): Order {
     address: order.delivery_address || order.address,
     customerName: resolvedCustomer,
     customer_name: resolvedCustomer,
+    is_edited: Boolean(order.is_edited || order.isEdited),
+    isEdited: Boolean(order.is_edited || order.isEdited),
+    edited_by: order.edited_by ?? order.editedBy ?? null,
+    editedBy: order.edited_by ?? order.editedBy ?? null,
+    edited_at: order.edited_at || order.editedAt || null,
+    editedAt: order.edited_at || order.editedAt || null,
+    edit_reason: order.edit_reason || order.editReason || null,
+    editReason: order.edit_reason || order.editReason || null,
+    original_total: order.original_total ? Number(order.original_total) : (order.originalTotal ? Number(order.originalTotal) : undefined),
+    originalTotal: order.original_total ? Number(order.original_total) : (order.originalTotal ? Number(order.originalTotal) : undefined),
+    editor_name: order.editor_name || order.editorName || null,
+    editorName: order.editor_name || order.editorName || null,
     createdAt: {
       toDate: () => new Date((order.created_at || new Date().toISOString()).replace(/-/g, '/')),
       toMillis: () => new Date((order.created_at || new Date().toISOString()).replace(/-/g, '/')).getTime(),
@@ -312,4 +324,38 @@ export const getCashierDashboardSummary = async (): Promise<CashierDashboardSumm
     served: 0,
     completed_today: 0,
   };
+};
+
+export interface EditOrderItemPayload {
+  menu_item_id?: number | null;
+  id?: number;
+  item_name?: string;
+  quantity: number;
+  unit_price?: number;
+  notes?: string;
+}
+
+export interface EditOrderPayload {
+  items: EditOrderItemPayload[];
+  customer_name?: string;
+  customer_phone?: string;
+  order_type?: string;
+  delivery_address?: string;
+  notes?: string;
+  edit_reason: string;
+  packaging_quantity?: number;
+}
+
+export interface EditOrderResult {
+  order: Order;
+  price_diff: number;
+  previous_total: number;
+  new_total: number;
+}
+
+export const editOrder = async (
+  orderId: number,
+  data: EditOrderPayload
+): Promise<ApiResponse<EditOrderResult>> => {
+  return apiClient.put<ApiResponse<EditOrderResult>>(`/orders/${orderId}`, data);
 };

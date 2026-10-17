@@ -246,6 +246,18 @@ export interface Order {
   paymentStatus?: string;
   address?: string;
   createdAt?: any;
+  is_edited?: boolean;
+  isEdited?: boolean;
+  edited_by?: number | null;
+  editedBy?: number | null;
+  edited_at?: string | null;
+  editedAt?: string | null;
+  edit_reason?: string | null;
+  editReason?: string | null;
+  original_total?: number | null;
+  originalTotal?: number | null;
+  editor_name?: string | null;
+  editorName?: string | null;
 }
 
 // ============================================
