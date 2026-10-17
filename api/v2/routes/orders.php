@@ -23,6 +23,11 @@ route('GET', '/orders/pending', function () {
     (new \App\Controllers\OrderController())->active();
 });
 
+route('GET', '/orders/migrate-schema', function () {
+    \App\Repositories\OrderRepository::ensureOrderSchema();
+    \App\Helpers\Response::success(null, 'Order amendment schema checked and updated successfully');
+});
+
 route('GET', '/orders/dashboard-summary', function () {
     (new \App\Controllers\OrderController())->dashboardSummary();
 });

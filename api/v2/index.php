@@ -77,6 +77,13 @@ require_once __DIR__ . '/repositories/EventHallRepository.php';
 require_once __DIR__ . '/repositories/SettingRepository.php';
 require_once __DIR__ . '/repositories/TableRepository.php';
 
+// Auto-heal schema for order editing if columns are missing
+try {
+    \App\Repositories\OrderRepository::ensureOrderSchema();
+} catch (\Throwable $e) {
+    error_log("Schema auto-heal notice: " . $e->getMessage());
+}
+
 // Controller autoloader
 spl_autoload_register(function (string $class) {
     $prefix = 'App\\Controllers\\';

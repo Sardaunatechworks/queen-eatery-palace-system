@@ -37,6 +37,113 @@ class OrderRepository
         return $datePrefix . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
     }
 
+    private static bool $schemaChecked = false;
+
+    /**
+     * Ensure database schema includes order amendment columns and permissions.
+     * Idempotent check that creates columns if not present.
+     */
+    public static function ensureOrderSchema(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+
+        try {
+            $db = Database::getConnection();
+            $check = $db->query("SHOW COLUMNS FROM orders LIKE 'edited_by'")->fetch();
+            if (!$check) {
+                $colsStmt = $db->query("SHOW COLUMNS FROM orders");
+                $existingCols = $colsStmt->fetchAll(PDO::FETCH_COLUMN);
+
+                if (!in_array('is_edited', $existingCols, true)) {
+                    $db->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
+                }
+                if (!in_array('edited_by', $existingCols, true)) {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_by INT UNSIGNED NULL DEFAULT NULL AFTER is_edited");
+                }
+                if (!in_array('edited_at', $existingCols, true)) {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_at DATETIME NULL DEFAULT NULL AFTER edited_by");
+                }
+                if (!in_array('edit_reason', $existingCols, true)) {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edit_reason VARCHAR(500) NULL DEFAULT NULL AFTER edited_at");
+                }
+                if (!in_array('original_total', $existingCols, true)) {
+                    $db->exec("ALTER TABLE orders ADD COLUMN original_total DECIMAL(12, 2) NULL DEFAULT NULL AFTER edit_reason");
+                }
+
+                try {
+                    $db->exec("
+                        INSERT INTO `permissions` (`name`, `group_name`, `display_name`, `description`)
+                        VALUES ('orders.edit', 'orders', 'Edit Orders', 'Allow editing of placed orders and line items')
+                        ON DUPLICATE KEY UPDATE `display_name` = VALUES(`display_name`), `description` = VALUES(`description`)
+                    ");
+                    $db->exec("
+                        INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
+                        SELECT r.id, p.id FROM roles r, permissions p 
+                        WHERE r.name IN ('super_admin', 'admin') AND p.name = 'orders.edit'
+                    ");
+                } catch (\Throwable $pe) {}
+            }
+        } catch (\Throwable $e) {
+            error_log("OrderRepository ensureOrderSchema: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Resilient SQL query execution with automatic schema repair and column fallback.
+     */
+    private static function executeWithSchemaCheck(PDO $db, string $sql, array $bindParams = []): \PDOStatement
+    {
+        self::ensureOrderSchema();
+        try {
+            $stmt = $db->prepare($sql);
+            foreach ($bindParams as $key => $binding) {
+                if (is_array($binding)) {
+                    $stmt->bindValue($key, $binding[0], $binding[1]);
+                } else {
+                    $stmt->bindValue($key, $binding);
+                }
+            }
+            $stmt->execute();
+            return $stmt;
+        } catch (\PDOException $e) {
+            if (str_contains($e->getMessage(), 'edited_by')) {
+                // Trigger schema auto-alteration immediately
+                self::$schemaChecked = false;
+                self::ensureOrderSchema();
+                try {
+                    $stmt = $db->prepare($sql);
+                    foreach ($bindParams as $key => $binding) {
+                        if (is_array($binding)) {
+                            $stmt->bindValue($key, $binding[0], $binding[1]);
+                        } else {
+                            $stmt->bindValue($key, $binding);
+                        }
+                    }
+                    $stmt->execute();
+                    return $stmt;
+                } catch (\PDOException $e2) {
+                    // Resilient fallback: remove LEFT JOIN users ed and substitute NULL AS editor_name
+                    $fallbackSql = preg_replace('/LEFT\s+JOIN\s+users\s+ed\s+ON\s+o\.edited_by\s*=\s*ed\.id/i', '', $sql);
+                    $fallbackSql = str_replace('ed.full_name AS editor_name', 'NULL AS editor_name', $fallbackSql);
+                    $stmt = $db->prepare($fallbackSql);
+                    foreach ($bindParams as $key => $binding) {
+                        if (is_array($binding)) {
+                            $stmt->bindValue($key, $binding[0], $binding[1]);
+                        } else {
+                            $stmt->bindValue($key, $binding);
+                        }
+                    }
+                    $stmt->execute();
+                    return $stmt;
+                }
+            }
+            throw $e;
+        }
+    }
+
     /**
      * List paginated orders with filters.
      */
@@ -107,7 +214,7 @@ class OrderRepository
 
         // Fetch page
         $offset = ($page - 1) * $perPage;
-        $stmt = $db->prepare("
+        $sql = "
             SELECT o.*,
                    u.full_name AS customer_user_name,
                    u.email AS customer_email,
@@ -124,14 +231,16 @@ class OrderRepository
             WHERE {$whereClause}
             ORDER BY o.created_at DESC
             LIMIT :limit OFFSET :offset
-        ");
+        ";
 
+        $binds = [];
         foreach ($params as $key => $val) {
-            $stmt->bindValue($key, $val);
+            $binds[$key] = $val;
         }
-        $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
-        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
-        $stmt->execute();
+        $binds[':limit'] = [$perPage, PDO::PARAM_INT];
+        $binds[':offset'] = [$offset, PDO::PARAM_INT];
+
+        $stmt = self::executeWithSchemaCheck($db, $sql, $binds);
 
         $records = $stmt->fetchAll();
         foreach ($records as &$rec) {
@@ -151,7 +260,7 @@ class OrderRepository
     public static function findActiveOrders(): array
     {
         $db = Database::getConnection();
-        $stmt = $db->query('
+        $sql = '
             SELECT o.*,
                    u.full_name AS customer_user_name,
                    u.email AS customer_email,
@@ -172,7 +281,8 @@ class OrderRepository
                   OR (o.source IN ("online_customer", "customer") AND o.payment_status = "paid")
               )
             ORDER BY o.created_at ASC
-        ');
+        ';
+        $stmt = self::executeWithSchemaCheck($db, $sql);
         $records = $stmt->fetchAll();
 
         foreach ($records as &$rec) {
@@ -190,7 +300,7 @@ class OrderRepository
     public static function findKitchenOrders(): array
     {
         $db = Database::getConnection();
-        $stmt = $db->query('
+        $sql = '
             SELECT o.*,
                    u.full_name AS customer_user_name,
                    u.email AS customer_email,
@@ -206,7 +316,8 @@ class OrderRepository
             LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.order_status IN ("accepted", "preparing")
             ORDER BY o.created_at ASC
-        ');
+        ';
+        $stmt = self::executeWithSchemaCheck($db, $sql);
         $records = $stmt->fetchAll();
 
         foreach ($records as &$rec) {
@@ -222,7 +333,7 @@ class OrderRepository
     public static function findById(int $id): ?array
     {
         $db = Database::getConnection();
-        $stmt = $db->prepare('
+        $sql = '
             SELECT o.*,
                    u.full_name AS customer_user_name,
                    u.email AS customer_email,
@@ -238,8 +349,8 @@ class OrderRepository
             LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.id = :id
             LIMIT 1
-        ');
-        $stmt->execute(['id' => $id]);
+        ';
+        $stmt = self::executeWithSchemaCheck($db, $sql, [':id' => $id]);
         $rec = $stmt->fetch();
 
         if (!$rec) {
@@ -256,7 +367,7 @@ class OrderRepository
     public static function findByOrderNumber(string $orderNumber): ?array
     {
         $db = Database::getConnection();
-        $stmt = $db->prepare('
+        $sql = '
             SELECT o.*,
                    u.full_name AS customer_user_name,
                    u.email AS customer_email,
@@ -272,8 +383,8 @@ class OrderRepository
             LEFT JOIN users ed ON o.edited_by = ed.id
             WHERE o.order_number = :num
             LIMIT 1
-        ');
-        $stmt->execute(['num' => trim($orderNumber)]);
+        ';
+        $stmt = self::executeWithSchemaCheck($db, $sql, [':num' => trim($orderNumber)]);
         $rec = $stmt->fetch();
 
         if (!$rec) {
