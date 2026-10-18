@@ -25,6 +25,13 @@ function columnExists(PDO $pdo, string $table, string $column): bool {
 
 echo "--- Starting Migration: Order Editing Support ---\n";
 
+if (!columnExists($pdo, 'orders', 'customer_phone')) {
+    $pdo->exec("ALTER TABLE orders ADD COLUMN customer_phone VARCHAR(50) NULL DEFAULT NULL AFTER customer_name");
+    echo "Added customer_phone column to orders table.\n";
+} else {
+    echo "customer_phone column already exists.\n";
+}
+
 if (!columnExists($pdo, 'orders', 'is_edited')) {
     $pdo->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
     echo "Added is_edited column to orders table.\n";

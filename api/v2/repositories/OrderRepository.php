@@ -52,40 +52,52 @@ class OrderRepository
 
         try {
             $db = Database::getConnection();
-            $check = $db->query("SHOW COLUMNS FROM orders LIKE 'edited_by'")->fetch();
-            if (!$check) {
-                $colsStmt = $db->query("SHOW COLUMNS FROM orders");
-                $existingCols = $colsStmt->fetchAll(PDO::FETCH_COLUMN);
+            $colsStmt = $db->query("SHOW COLUMNS FROM orders");
+            $existingCols = $colsStmt->fetchAll(PDO::FETCH_COLUMN);
 
-                if (!in_array('is_edited', $existingCols, true)) {
-                    $db->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
-                }
-                if (!in_array('edited_by', $existingCols, true)) {
-                    $db->exec("ALTER TABLE orders ADD COLUMN edited_by INT UNSIGNED NULL DEFAULT NULL AFTER is_edited");
-                }
-                if (!in_array('edited_at', $existingCols, true)) {
-                    $db->exec("ALTER TABLE orders ADD COLUMN edited_at DATETIME NULL DEFAULT NULL AFTER edited_by");
-                }
-                if (!in_array('edit_reason', $existingCols, true)) {
-                    $db->exec("ALTER TABLE orders ADD COLUMN edit_reason VARCHAR(500) NULL DEFAULT NULL AFTER edited_at");
-                }
-                if (!in_array('original_total', $existingCols, true)) {
-                    $db->exec("ALTER TABLE orders ADD COLUMN original_total DECIMAL(12, 2) NULL DEFAULT NULL AFTER edit_reason");
-                }
-
+            if (!in_array('customer_phone', $existingCols, true)) {
                 try {
-                    $db->exec("
-                        INSERT INTO `permissions` (`name`, `group_name`, `display_name`, `description`)
-                        VALUES ('orders.edit', 'orders', 'Edit Orders', 'Allow editing of placed orders and line items')
-                        ON DUPLICATE KEY UPDATE `display_name` = VALUES(`display_name`), `description` = VALUES(`description`)
-                    ");
-                    $db->exec("
-                        INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
-                        SELECT r.id, p.id FROM roles r, permissions p 
-                        WHERE r.name IN ('super_admin', 'admin') AND p.name = 'orders.edit'
-                    ");
-                } catch (\Throwable $pe) {}
+                    $db->exec("ALTER TABLE orders ADD COLUMN customer_phone VARCHAR(50) NULL DEFAULT NULL AFTER customer_name");
+                } catch (\Throwable $e) {}
             }
+            if (!in_array('is_edited', $existingCols, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
+                } catch (\Throwable $e) {}
+            }
+            if (!in_array('edited_by', $existingCols, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_by INT UNSIGNED NULL DEFAULT NULL AFTER is_edited");
+                } catch (\Throwable $e) {}
+            }
+            if (!in_array('edited_at', $existingCols, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edited_at DATETIME NULL DEFAULT NULL AFTER edited_by");
+                } catch (\Throwable $e) {}
+            }
+            if (!in_array('edit_reason', $existingCols, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN edit_reason VARCHAR(500) NULL DEFAULT NULL AFTER edited_at");
+                } catch (\Throwable $e) {}
+            }
+            if (!in_array('original_total', $existingCols, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN original_total DECIMAL(12, 2) NULL DEFAULT NULL AFTER edit_reason");
+                } catch (\Throwable $e) {}
+            }
+
+            try {
+                $db->exec("
+                    INSERT INTO `permissions` (`name`, `group_name`, `display_name`, `description`)
+                    VALUES ('orders.edit', 'orders', 'Edit Orders', 'Allow editing of placed orders and line items')
+                    ON DUPLICATE KEY UPDATE `display_name` = VALUES(`display_name`), `description` = VALUES(`description`)
+                ");
+                $db->exec("
+                    INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
+                    SELECT r.id, p.id FROM roles r, permissions p 
+                    WHERE r.name IN ('super_admin', 'admin') AND p.name = 'orders.edit'
+                ");
+            } catch (\Throwable $pe) {}
         } catch (\Throwable $e) {
             error_log("OrderRepository ensureOrderSchema: " . $e->getMessage());
         }
@@ -589,11 +601,27 @@ class OrderRepository
     public static function updateAmendedOrder(int $id, array $data): void
     {
         $db = Database::getConnection();
+        self::ensureOrderSchema();
 
-        $sql = '
+        $colsStmt = $db->query("SHOW COLUMNS FROM orders");
+        $existingCols = $colsStmt->fetchAll(PDO::FETCH_COLUMN);
+
+        $hasPhone = in_array('customer_phone', $existingCols, true);
+        if (!$hasPhone) {
+            try {
+                $db->exec("ALTER TABLE orders ADD COLUMN customer_phone VARCHAR(50) NULL DEFAULT NULL AFTER customer_name");
+                $hasPhone = true;
+            } catch (\Throwable $e) {
+                $hasPhone = false;
+            }
+        }
+
+        $phoneClause = $hasPhone ? "customer_phone = :customer_phone," : "";
+
+        $sql = "
             UPDATE orders
             SET customer_name = :customer_name,
-                customer_phone = :customer_phone,
+                {$phoneClause}
                 order_type = :order_type,
                 subtotal = :subtotal,
                 packaging_quantity = :packaging_quantity,
@@ -611,59 +639,45 @@ class OrderRepository
                 original_total = COALESCE(original_total, :prev_total),
                 updated_at = NOW()
             WHERE id = :id
-        ';
+        ";
+
+        $params = [
+            'customer_name'        => $data['customer_name'] ?? null,
+            'order_type'           => $data['order_type'] ?? 'pickup',
+            'subtotal'             => $data['subtotal'],
+            'packaging_quantity'   => $data['packaging_quantity'] ?? 0,
+            'packaging_unit_price' => $data['packaging_unit_price'] ?? 0.00,
+            'packaging_fee'        => $data['packaging_fee'] ?? 0.00,
+            'delivery_fee'         => $data['delivery_fee'] ?? 0.00,
+            'discount_amount'      => $data['discount_amount'] ?? 0.00,
+            'total'                => $data['total'],
+            'delivery_address'     => $data['delivery_address'] ?? null,
+            'notes'                => $data['notes'] ?? null,
+            'edited_by'            => $data['edited_by'] ?? null,
+            'edit_reason'          => $data['edit_reason'] ?? null,
+            'prev_total'           => $data['prev_total'] ?? $data['total'],
+            'id'                   => $id,
+        ];
+
+        if ($hasPhone) {
+            $params['customer_phone'] = $data['customer_phone'] ?? null;
+        }
 
         try {
             $stmt = $db->prepare($sql);
-            $stmt->execute([
-                'customer_name'        => $data['customer_name'] ?? null,
-                'customer_phone'       => $data['customer_phone'] ?? null,
-                'order_type'           => $data['order_type'] ?? 'pickup',
-                'subtotal'             => $data['subtotal'],
-                'packaging_quantity'   => $data['packaging_quantity'] ?? 0,
-                'packaging_unit_price' => $data['packaging_unit_price'] ?? 0.00,
-                'packaging_fee'        => $data['packaging_fee'] ?? 0.00,
-                'delivery_fee'         => $data['delivery_fee'] ?? 0.00,
-                'discount_amount'      => $data['discount_amount'] ?? 0.00,
-                'total'                => $data['total'],
-                'delivery_address'     => $data['delivery_address'] ?? null,
-                'notes'                => $data['notes'] ?? null,
-                'edited_by'            => $data['edited_by'] ?? null,
-                'edit_reason'          => $data['edit_reason'] ?? null,
-                'prev_total'           => $data['prev_total'] ?? $data['total'],
-                'id'                   => $id,
-            ]);
+            $stmt->execute($params);
         } catch (\PDOException $e) {
-            // Self-healing: if columns do not exist yet, add them and retry
-            if (str_contains($e->getMessage(), 'Unknown column') || str_contains($e->getMessage(), 'is_edited')) {
-                try {
-                    $db->exec("ALTER TABLE orders ADD COLUMN is_edited TINYINT(1) NOT NULL DEFAULT 0 AFTER order_status");
-                    $db->exec("ALTER TABLE orders ADD COLUMN edited_by INT UNSIGNED NULL DEFAULT NULL AFTER is_edited");
-                    $db->exec("ALTER TABLE orders ADD COLUMN edited_at DATETIME NULL DEFAULT NULL AFTER edited_by");
-                    $db->exec("ALTER TABLE orders ADD COLUMN edit_reason VARCHAR(500) NULL DEFAULT NULL AFTER edited_at");
-                    $db->exec("ALTER TABLE orders ADD COLUMN original_total DECIMAL(12, 2) NULL DEFAULT NULL AFTER edit_reason");
-                    $stmt = $db->prepare($sql);
-                    $stmt->execute([
-                        'customer_name'        => $data['customer_name'] ?? null,
-                        'customer_phone'       => $data['customer_phone'] ?? null,
-                        'order_type'           => $data['order_type'] ?? 'pickup',
-                        'subtotal'             => $data['subtotal'],
-                        'packaging_quantity'   => $data['packaging_quantity'] ?? 0,
-                        'packaging_unit_price' => $data['packaging_unit_price'] ?? 0.00,
-                        'packaging_fee'        => $data['packaging_fee'] ?? 0.00,
-                        'delivery_fee'         => $data['delivery_fee'] ?? 0.00,
-                        'discount_amount'      => $data['discount_amount'] ?? 0.00,
-                        'total'                => $data['total'],
-                        'delivery_address'     => $data['delivery_address'] ?? null,
-                        'notes'                => $data['notes'] ?? null,
-                        'edited_by'            => $data['edited_by'] ?? null,
-                        'edit_reason'          => $data['edit_reason'] ?? null,
-                        'prev_total'           => $data['prev_total'] ?? $data['total'],
-                        'id'                   => $id,
-                    ]);
-                } catch (\Throwable $ex) {
-                    throw $e;
-                }
+            // Self-healing fallback if any column is still missing
+            if (str_contains($e->getMessage(), 'Unknown column') || str_contains($e->getMessage(), 'customer_phone') || str_contains($e->getMessage(), 'is_edited')) {
+                self::$schemaChecked = false;
+                self::ensureOrderSchema();
+
+                // Safe fallback: strip customer_phone entirely from query
+                $safeSql = preg_replace('/customer_phone\s*=\s*:customer_phone\s*,?/i', '', $sql);
+                unset($params['customer_phone']);
+
+                $stmt = $db->prepare($safeSql);
+                $stmt->execute($params);
             } else {
                 throw $e;
             }
