@@ -86,10 +86,19 @@ export function useSSE({
           eventSource.close();
         }
 
+        let receivedEventInConnection = false;
+
         eventSource = new EventSource(sseUrl, { withCredentials: true });
+
+        eventSource.addEventListener("heartbeat", () => {
+          if (!isMounted) return;
+          receivedEventInConnection = true;
+          stopPollingFallback();
+        });
 
         eventSource.addEventListener(eventName, (e: MessageEvent) => {
           if (!isMounted) return;
+          receivedEventInConnection = true;
           try {
             const data = JSON.parse(e.data);
             stopPollingFallback();
@@ -107,7 +116,8 @@ export function useSSE({
             eventSource = null;
           }
 
-          if (savedFallbackPoll.current) {
+          // Only fall back to REST polling on genuine connection/auth failure (no event received)
+          if (!receivedEventInConnection && savedFallbackPoll.current) {
             startPollingFallback();
           }
 

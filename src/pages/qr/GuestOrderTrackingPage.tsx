@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import {
   Clock,
   CheckCircle2,
@@ -40,7 +41,7 @@ export const GuestOrderTrackingPage: React.FC = () => {
   }, []);
 
   // Poll order status
-  const loadOrder = async (showLoadingState = false) => {
+  const loadOrder = useCallback(async (showLoadingState = false) => {
     if (!guestToken) return;
     if (showLoadingState) setIsRefreshing(true);
 
@@ -54,17 +55,22 @@ export const GuestOrderTrackingPage: React.FC = () => {
       setLoading(false);
       setIsRefreshing(false);
     }
-  };
+  }, [guestToken]);
 
   useEffect(() => {
     loadOrder();
-    // Poll every 6 seconds while on this tracking page
-    const interval = setInterval(() => {
-      loadOrder(false);
-    }, 6000);
+  }, [loadOrder]);
 
-    return () => clearInterval(interval);
-  }, [guestToken]);
+  const isTerminalOrder =
+    order?.order_status === 'completed' ||
+    order?.order_status === 'cancelled' ||
+    order?.order_status === 'rejected';
+
+  useVisibilityPolling(
+    () => loadOrder(false),
+    6000,
+    !!guestToken && !isTerminalOrder
+  );
 
   const handleCancelOrder = async () => {
     if (!guestToken || !window.confirm('Are you sure you want to cancel this order?')) return;

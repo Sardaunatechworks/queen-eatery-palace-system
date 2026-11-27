@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../context/AuthContext";
+import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
 import { Order } from "../admin/OrdersView";
 import { format } from "date-fns";
 import { Clock, MapPin, Package, Receipt, CheckCircle2, Timer } from "lucide-react";
@@ -19,7 +20,7 @@ export const CustomerOrders: React.FC = () => {
   const [showReceipt, setShowReceipt] = useState(false);
   const { showToast } = useUI();
 
-  const fetchMyOrders = async () => {
+  const fetchMyOrders = useCallback(async () => {
     try {
       const response = await getMyOrders({ limit: 50 });
       setOrders(response.items);
@@ -28,14 +29,14 @@ export const CustomerOrders: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     if (!profile) return;
     fetchMyOrders();
-    const interval = setInterval(fetchMyOrders, 10000);
-    return () => clearInterval(interval);
-  }, [profile]);
+  }, [profile, fetchMyOrders]);
+
+  useVisibilityPolling(fetchMyOrders, 10000, !!profile);
 
   if (loading) {
     return (

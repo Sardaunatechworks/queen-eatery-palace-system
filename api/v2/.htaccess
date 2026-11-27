@@ -22,5 +22,10 @@ RewriteRule ^(.*)$ index.php [QSA,L]
     Header set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
 
+# Enable gzip compression for JSON API responses
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/json text/plain text/html
+</IfModule>
+
 # Disable directory listing
 Options -Indexes

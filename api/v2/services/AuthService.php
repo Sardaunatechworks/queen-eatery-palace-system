@@ -104,6 +104,7 @@ class AuthService
 
     /**
      * Refresh an access token using a refresh token.
+     * Implements token rotation: revokes the old refresh token and issues a new one.
      */
     public function refresh(string $refreshToken): array
     {
@@ -116,17 +117,23 @@ class AuthService
         $user = UserRepository::findById($userId);
 
         if (!$user || $user['status'] !== STATUS_ACTIVE) {
+            // Revoke the token if the account is no longer active
+            $this->jwt->revokeRefreshToken($refreshToken);
             return ['success' => false, 'message' => 'Account is no longer active'];
         }
 
+        // Token rotation: revoke old refresh token and issue a new pair
+        $this->jwt->revokeRefreshToken($refreshToken);
         $accessToken = $this->jwt->generateAccessToken($user);
+        $newRefreshToken = $this->jwt->generateRefreshToken($userId);
 
         return [
             'success' => true,
             'data' => [
-                'accessToken' => $accessToken,
-                'expiresIn'   => $this->jwt->getAccessTTL(),
-                'profile'     => $this->buildProfile($user),
+                'accessToken'  => $accessToken,
+                'refreshToken' => $newRefreshToken,
+                'expiresIn'    => $this->jwt->getAccessTTL(),
+                'profile'      => $this->buildProfile($user),
             ],
         ];
     }

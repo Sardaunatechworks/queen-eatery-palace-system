@@ -16,6 +16,8 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://api.queenspalaceea
 // Active refresh coordination
 let isRefreshing = false;
 let refreshSubscribers: ((success: boolean) => void)[] = [];
+let refreshAttempts = 0;
+const MAX_REFRESH_ATTEMPTS = 2;
 
 // Scrub any legacy tokens left over from older versions
 if (typeof window !== 'undefined') {
@@ -115,8 +117,16 @@ function onRefreshed(success: boolean) {
 
 /**
  * Trigger backend token refresh using HttpOnly refresh cookie.
+ * Includes attempt limiting to prevent 401 cascades.
  */
 async function refreshAccessToken(): Promise<boolean> {
+  if (refreshAttempts >= MAX_REFRESH_ATTEMPTS) {
+    refreshAttempts = 0;
+    clearApiCache();
+    return false;
+  }
+  refreshAttempts++;
+
   try {
     const response = await fetch(`${API_BASE_URL}/api/v2/auth/refresh`, {
       method: 'POST',
@@ -134,7 +144,11 @@ async function refreshAccessToken(): Promise<boolean> {
     }
 
     const resData = await response.json();
-    return !!resData.success;
+    if (resData.success) {
+      refreshAttempts = 0; // Reset on success
+      return true;
+    }
+    return false;
   } catch {
     clearApiCache();
     return false;
@@ -207,7 +221,9 @@ async function request<T = any>(
           onRefreshed(refreshSuccess);
 
           if (!refreshSuccess) {
-            throw new Error('Session expired. Please log in again.');
+            const sessionErr: any = new Error('Session expired. Please log in again.');
+            sessionErr.status = 401;
+            throw sessionErr;
           }
         } else {
           // Await current refresh in-flight
@@ -215,7 +231,9 @@ async function request<T = any>(
             subscribeTokenRefresh(resolve);
           });
           if (!success) {
-            throw new Error('Session expired. Please log in again.');
+            const sessionErr: any = new Error('Session expired. Please log in again.');
+            sessionErr.status = 401;
+            throw sessionErr;
           }
         }
 

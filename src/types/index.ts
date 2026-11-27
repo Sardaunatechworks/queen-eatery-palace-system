@@ -220,7 +220,10 @@ export interface Order {
   packaging_quantity?: number;
   packaging_unit_price?: number;
   packaging_fee?: number;
+  delivery_fee?: number;
+  discount_amount?: number;
   total: number;
+  cashier_name?: string | null;
   payment_status: PaymentStatus;
   payment_method: PaymentMethod | null;
   order_status: OrderStatus;
@@ -527,6 +530,7 @@ export interface EventHallAvailabilitySlot {
   end_time: string;
   status: string;
   is_full_day: boolean;
+  event_type?: string;
 }
 
 export interface EventHallTimeWindow {

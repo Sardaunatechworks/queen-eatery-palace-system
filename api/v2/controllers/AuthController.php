@@ -119,6 +119,8 @@ class AuthController
      */
     public function refresh(): void
     {
+        RateLimiter::checkAuth();
+
         $input = $_REQUEST['json_input'] ?? [];
         $refreshToken = $_COOKIE[\App\Helpers\CookieHelper::REFRESH_COOKIE] ?? $input['refreshToken'] ?? '';
 
@@ -129,15 +131,20 @@ class AuthController
         $result = $this->authService->refresh($refreshToken);
 
         if (!$result['success']) {
-            \App\Helpers\CookieHelper::clearAuthCookies();
+            // Only clear cookies for definitive auth failures (invalid/expired tokens),
+            // not for transient errors like DB timeouts
+            if (str_contains($result['message'], 'Invalid') || str_contains($result['message'], 'expired') || str_contains($result['message'], 'no longer active')) {
+                \App\Helpers\CookieHelper::clearAuthCookies();
+            }
             Response::unauthorized($result['message']);
         }
 
         $access = (string) ($result['data']['accessToken'] ?? '');
+        $refresh = (string) ($result['data']['refreshToken'] ?? $refreshToken);
         $expiresIn = (int) ($result['data']['expiresIn'] ?? 900);
 
-        // Refresh access cookie while preserving existing refresh cookie
-        \App\Helpers\CookieHelper::setAuthCookies($access, $refreshToken, $expiresIn);
+        // Set new rotated token pair in cookies
+        \App\Helpers\CookieHelper::setAuthCookies($access, $refresh, $expiresIn);
 
         $responseBody = [
             'profile'   => $result['data']['profile'],

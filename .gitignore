@@ -6,7 +6,6 @@ node_modules/
 # Production Build
 dist/
 dist.zip
-api_production.zip
 
 # Environment & Secrets
 .env

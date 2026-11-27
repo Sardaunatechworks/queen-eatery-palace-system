@@ -46,9 +46,9 @@ class SSEController
         // Set browser native EventSource retry interval (5000ms = 5s)
         echo "retry: 5000\n";
 
-        // Dispatch current active orders snapshot immediately (with batch-loaded items)
+        // Dispatch current active orders snapshot only if changed since client's Last-Event-ID
         $orders = (new \App\Services\OrderService())->listActiveOrders();
-        $this->sendEvent('orders_update', $orders);
+        $this->sendSnapshotOrHeartbeat('orders_update', $orders);
 
         // Immediate clean exit to release the PHP worker thread
         exit;
@@ -85,9 +85,9 @@ class SSEController
         // Set browser native EventSource retry interval (10000ms = 10s)
         echo "retry: 10000\n";
 
-        // Dispatch current unread notifications immediately
+        // Dispatch current unread notifications only if changed since client's Last-Event-ID
         $res = NotificationRepository::getForUser($userId, $roleName, 1, 25);
-        $this->sendEvent('notifications_update', $res['data'] ?? []);
+        $this->sendSnapshotOrHeartbeat('notifications_update', $res['data'] ?? []);
 
         // Immediate clean exit to release the PHP worker thread
         exit;
@@ -127,7 +127,7 @@ class SSEController
         echo "retry: 5000\n";
 
         $profileData = (new \App\Services\AuthService())->getProfile(['id' => $userId]);
-        $this->sendEvent('profile_update', $profileData['data']['profile'] ?? []);
+        $this->sendSnapshotOrHeartbeat('profile_update', $profileData['data']['profile'] ?? []);
 
         exit;
     }
@@ -149,6 +149,28 @@ class SSEController
         header('X-Accel-Buffering: no');
 
         ob_implicit_flush(true);
+    }
+
+    private function sendSnapshotOrHeartbeat(string $event, array $data): void
+    {
+        $json = json_encode($data, JSON_UNESCAPED_UNICODE);
+        $etag = sha1($json !== false ? $json : '');
+        $lastEventId = trim((string) ($_SERVER['HTTP_LAST_EVENT_ID'] ?? ''));
+
+        if ($lastEventId !== '' && hash_equals($etag, $lastEventId)) {
+            echo "id: {$etag}\n";
+            echo "event: heartbeat\n";
+            echo "data: {}\n\n";
+        } else {
+            echo "id: {$etag}\n";
+            echo "event: {$event}\n";
+            echo "data: " . ($json !== false ? $json : '[]') . "\n\n";
+        }
+
+        if (ob_get_level() > 0) {
+            ob_flush();
+        }
+        flush();
     }
 
     private function sendEvent(string $event, array $data): void

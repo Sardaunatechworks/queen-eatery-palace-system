@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { apiClient } from '../lib/apiClient';
 import { useSSE } from '../hooks/useSSE';
 import type { UserProfile, ApiResponse, UserRole, UserPermissions } from '../types';
@@ -50,8 +50,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  // Deduplication and debounce refs for verifySession
+  const verifyingRef = useRef(false);
+  const lastVerifyRef = useRef(0);
+  const VERIFY_DEBOUNCE_MS = 5000; // Minimum 5s between verify calls
+
   // Initialize and restore auth state via HttpOnly cookie session
   const verifySession = useCallback(async () => {
+    // Debounce: skip if verified within the last 5 seconds
+    const now = Date.now();
+    if (now - lastVerifyRef.current < VERIFY_DEBOUNCE_MS) return;
+
+    // Deduplicate: skip if already verifying
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
+    lastVerifyRef.current = now;
+
     try {
       const response = await apiClient.get<ApiResponse<{ profile: UserProfile }>>('/auth/me');
       if (response.success && response.data?.profile) {
@@ -60,26 +74,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(null);
       }
     } catch (err: any) {
-      // If throttled by rate limiter, retain current state and do not trigger refresh storm
+      // If throttled by rate limiter, retain current state and do not clear session
       if (err?.status === 429) {
         return;
       }
 
-      // If access cookie expired (401), attempt silent refresh
-      try {
-        const refreshRes = await apiClient.post<ApiResponse<{ profile: UserProfile }>>('/auth/refresh');
-        if (refreshRes.success && refreshRes.data?.profile) {
-          setUser(refreshRes.data.profile);
-        } else {
-          setUser(null);
-        }
-      } catch (refreshErr: any) {
-        // Only clear user on actual 401 Unauthorized session expiration
-        if (refreshErr?.status === 401 || err?.status === 401) {
-          setUser(null);
-        }
+      // apiClient.get('/auth/me') already attempts a single silent refresh on 401.
+      // Only clear user on actual 401 Unauthorized session expiration.
+      if (err?.status === 401) {
+        setUser(null);
       }
     } finally {
+      verifyingRef.current = false;
       setLoading(false);
     }
   }, []);
@@ -171,7 +177,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    const interval = setInterval(checkStatus, 15000); // Check every 15s
+    const interval = setInterval(checkStatus, 60000); // Check every 60s (reduced from 15s to prevent refresh storms)
     return () => clearInterval(interval);
   }, [user, signOut]);
 

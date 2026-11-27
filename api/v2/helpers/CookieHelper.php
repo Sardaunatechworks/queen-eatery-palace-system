@@ -16,6 +16,20 @@ class CookieHelper
     public const CSRF_COOKIE = 'qep_csrf_token';
 
     /**
+     * Determine the cookie domain for cross-subdomain sharing.
+     * In production, sets '.queenspalaceeatery.com' so cookies work across
+     * queenspalaceeatery.com and api.queenspalaceeatery.com.
+     */
+    private static function getCookieDomain(): string
+    {
+        $appEnv = getenv('APP_ENV') ?: 'production';
+        if ($appEnv === 'production') {
+            return '.queenspalaceeatery.com';
+        }
+        return ''; // localhost doesn't need a domain
+    }
+
+    /**
      * Check whether current request or production environment requires HTTPS Secure cookies.
      */
     public static function isSecure(): bool
@@ -53,13 +67,14 @@ class CookieHelper
     ): void {
         $secure = self::isSecure();
         $sameSite = $secure ? 'None' : 'Lax';
+        $domain = self::getCookieDomain();
         $now = time();
 
         // 1. Access Token (HttpOnly, short-lived)
         @setcookie(self::ACCESS_COOKIE, $accessToken, [
             'expires'  => $now + $accessTtl,
             'path'     => '/',
-            'domain'   => '',
+            'domain'   => $domain,
             'secure'   => $secure,
             'httponly' => true,
             'samesite' => $sameSite,
@@ -69,7 +84,7 @@ class CookieHelper
         @setcookie(self::REFRESH_COOKIE, $refreshToken, [
             'expires'  => $now + $refreshTtl,
             'path'     => '/',
-            'domain'   => '',
+            'domain'   => $domain,
             'secure'   => $secure,
             'httponly' => true,
             'samesite' => $sameSite,
@@ -80,7 +95,7 @@ class CookieHelper
         @setcookie(self::CSRF_COOKIE, $csrf, [
             'expires'  => $now + $refreshTtl,
             'path'     => '/',
-            'domain'   => '',
+            'domain'   => $domain,
             'secure'   => $secure,
             'httponly' => false,
             'samesite' => $sameSite,
@@ -99,8 +114,19 @@ class CookieHelper
     {
         $secure = self::isSecure();
         $sameSite = $secure ? 'None' : 'Lax';
+        $domain = self::getCookieDomain();
 
         $cookieOptions = [
+            'expires'  => 1,
+            'path'     => '/',
+            'domain'   => $domain,
+            'secure'   => $secure,
+            'httponly' => true,
+            'samesite' => $sameSite,
+        ];
+
+        // Also clear legacy cookies with empty domain (migration cleanup)
+        $legacyOptions = [
             'expires'  => 1,
             'path'     => '/',
             'domain'   => '',
@@ -108,6 +134,10 @@ class CookieHelper
             'httponly' => true,
             'samesite' => $sameSite,
         ];
+        @setcookie(self::ACCESS_COOKIE, '', $legacyOptions);
+        @setcookie(self::REFRESH_COOKIE, '', $legacyOptions);
+        $legacyOptions['httponly'] = false;
+        @setcookie(self::CSRF_COOKIE, '', $legacyOptions);
 
         @setcookie(self::ACCESS_COOKIE, '', $cookieOptions);
         @setcookie(self::REFRESH_COOKIE, '', $cookieOptions);

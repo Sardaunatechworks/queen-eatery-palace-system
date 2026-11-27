@@ -79,7 +79,7 @@ export const EventHallManagement: React.FC = () => {
   // New reservation modal state
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [newForm, setNewForm] = useState<CreateEventHallInquiryData>({
-    name: "",
+    full_name: "",
     email: "",
     phone: "",
     event_type: "",
@@ -211,7 +211,7 @@ export const EventHallManagement: React.FC = () => {
 
   const handleOpenNewModal = () => {
     setNewForm({
-      name: "",
+      full_name: "",
       email: "",
       phone: "",
       event_type: "",
@@ -229,7 +229,7 @@ export const EventHallManagement: React.FC = () => {
   const handleCreateReservation = async (e: React.FormEvent) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
-    if (!newForm.name.trim()) errors.name = "Customer name is required";
+    if (!newForm.full_name.trim()) errors.full_name = "Customer name is required";
     if (!newForm.phone.trim()) errors.phone = "Phone number is required";
     if (!newForm.event_type) errors.event_type = "Please select event category";
     if (!newForm.preferred_date) errors.preferred_date = "Reservation date is required";
@@ -623,12 +623,12 @@ export const EventHallManagement: React.FC = () => {
                   <Input
                     label="Customer / Organizer Full Name *"
                     placeholder="e.g. Alh. Ibrahim Babangida"
-                    value={newForm.name}
+                    value={newForm.full_name}
                     onChange={(e) => {
-                      setNewForm((prev) => ({ ...prev, name: e.target.value }));
-                      if (newFormErrors.name) setNewFormErrors((prev) => ({ ...prev, name: "" }));
+                      setNewForm((prev) => ({ ...prev, full_name: e.target.value }));
+                      if (newFormErrors.full_name) setNewFormErrors((prev) => ({ ...prev, full_name: "" }));
                     }}
-                    error={newFormErrors.name}
+                    error={newFormErrors.full_name}
                   />
 
                   <Input
@@ -729,9 +729,11 @@ export const EventHallManagement: React.FC = () => {
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                               {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
-                              <span className="text-[10px] text-red-500 capitalize">
-                                ({slot.event_type.replace(/_/g, " ")})
-                              </span>
+                              {slot.event_type && (
+                                <span className="text-[10px] text-red-500 capitalize">
+                                  ({slot.event_type.replace(/_/g, " ")})
+                                </span>
+                              )}
                             </span>
                           ))}
                         </div>
