@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { LogOut, Menu as MenuIcon, X, ChevronRight, Bell } from "lucide-react";
 import { cn } from "../utils/cn";
 import { NotificationBell } from "../components/NotificationBell";
+import { ConnectivityStatusPill } from "../components/ConnectivityStatusPill";
 import queenLogo from "../assets/queen-logo.png";
 
 interface SidebarItem {
@@ -140,8 +141,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ navigation, ti
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-block text-xs font-medium text-stone-500 bg-stone-100 px-2.5 py-1 rounded-md border border-stone-200">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <ConnectivityStatusPill />
+            <span className="hidden lg:inline-block text-xs font-medium text-stone-500 bg-stone-100 px-2.5 py-1 rounded-md border border-stone-200">
               {new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
             </span>
             <NotificationBell />

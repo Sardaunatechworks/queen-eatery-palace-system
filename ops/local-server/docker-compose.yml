@@ -1,0 +1,109 @@
+# Turnkey Restaurant Local LAN Continuity Stack (Starlink + Managed LAN Ready)
+#
+# Deploys:
+# 1. Caddy Reverse Proxy (Serves built React SPA + /api/v2 + Local HTTPS + Guest Wi-Fi isolation)
+# 2. PHP 8.3-FPM running the exact Queen's Palace V2 API (`NODE_ROLE=local`)
+# 3. MySQL 8.0 bound strictly to internal Docker network (`127.0.0.1` only, never exposed on LAN)
+# 4. Durable CLI Sync Worker (`api/v2/cli/sync_worker.php`)
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: qep_lan_proxy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../dist:/srv/www/frontend:ro
+      - ../../api:/srv/www/api:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - php-api
+    networks:
+      - qep_lan_net
+
+  php-api:
+    image: php:8.3-fpm-alpine
+    container_name: qep_lan_php
+    restart: always
+    working_dir: /srv/www/api/v2
+    environment:
+      NODE_ROLE: "local"
+      ORIGIN_NODE_ID: "${ORIGIN_NODE_ID:-qep-lan-01}"
+      APP_ENV: "production"
+      DB_HOST: "mysql"
+      DB_PORT: "3306"
+      DB_NAME: "${LOCAL_DB_NAME:-qep_local}"
+      DB_USER: "${LOCAL_DB_USER:-qep_local_user}"
+      DB_PASSWORD: "${LOCAL_DB_PASSWORD:?Set LOCAL_DB_PASSWORD in .env}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET matching Cloud or dedicated LAN secret}"
+      CLOUD_API_URL: "${CLOUD_API_URL:-https://api.queenspalaceeatery.com}"
+      SYNC_SHARED_SECRET: "${SYNC_SHARED_SECRET:?Set SYNC_SHARED_SECRET (>=32 hex chars)}"
+    volumes:
+      - ../../api:/srv/www/api
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - qep_lan_net
+
+  sync-worker:
+    image: php:8.3-cli-alpine
+    container_name: qep_lan_sync_worker
+    restart: always
+    working_dir: /srv/www/api/v2
+    command: ["php", "/srv/www/api/v2/cli/sync_worker.php"]
+    environment:
+      NODE_ROLE: "local"
+      ORIGIN_NODE_ID: "${ORIGIN_NODE_ID:-qep-lan-01}"
+      LOCAL_LAN_IP: "${LOCAL_LAN_IP:-192.168.10.10}"
+      DB_HOST: "mysql"
+      DB_PORT: "3306"
+      DB_NAME: "${LOCAL_DB_NAME:-qep_local}"
+      DB_USER: "${LOCAL_DB_USER:-qep_local_user}"
+      DB_PASSWORD: "${LOCAL_DB_PASSWORD}"
+      CLOUD_API_URL: "${CLOUD_API_URL:-https://api.queenspalaceeatery.com}"
+      SYNC_SHARED_SECRET: "${SYNC_SHARED_SECRET}"
+    volumes:
+      - ../../api:/srv/www/api
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - qep_lan_net
+
+  mysql:
+    image: mysql:8.0
+    container_name: qep_lan_mysql
+    restart: always
+    command: --default-authentication-plugin=mysql_native_password --innodb-flush-log-at-trx-commit=1 --sync-binlog=1
+    environment:
+      MYSQL_ROOT_PASSWORD: "${LOCAL_DB_ROOT_PASSWORD:?Set LOCAL_DB_ROOT_PASSWORD in .env}"
+      MYSQL_DATABASE: "${LOCAL_DB_NAME:-qep_local}"
+      MYSQL_USER: "${LOCAL_DB_USER:-qep_local_user}"
+      MYSQL_PASSWORD: "${LOCAL_DB_PASSWORD}"
+    ports:
+      # Bound strictly to loopback for local backup scripts; NEVER exposed to LAN devices
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ../../api/v2/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - qep_lan_net
+
+volumes:
+  mysql_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  qep_lan_net:
+    driver: bridge

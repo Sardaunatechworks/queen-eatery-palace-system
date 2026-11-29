@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { DashboardLayout } from "../../layouts/DashboardLayout";
-import { useSSE } from "../../hooks/useSSE";
+import { useOrdersStream } from "../../context/OrdersStreamContext";
 import {
   ChefHat,
   CheckCircle,
@@ -225,26 +225,98 @@ const KitchenDashboardContent: React.FC = () => {
     }
   };
 
+  const { activeOrders: streamOrders, lastUpdatedAt: streamUpdatedAt, refreshActiveOrders } = useOrdersStream();
+
+  const applyActiveKitchenOrders = useCallback(
+    (rawOrders: any[]) => {
+      const active = (Array.isArray(rawOrders) ? rawOrders : [])
+        .filter((o: any) => {
+          const st = (o.order_status || o.status || "").toLowerCase();
+          return st === "received" || st === "preparing" || st === "accepted" || st === "ready";
+        })
+        .map((order: any) => ({
+          ...order,
+          id: order.id,
+          orderId: order.order_number,
+          status: order.order_status || order.status,
+          total: order.total || order.total_amount || 0,
+          deliveryType: order.order_type || "takeaway",
+          address: order.delivery_address,
+          paymentStatus: order.payment_status,
+          table_number: order.table_number,
+          guest_name: order.guest_name,
+          notes: order.notes,
+          createdAt: {
+            toDate: () => new Date((order.created_at || "").replace(/-/g, "/")),
+            toMillis: () => new Date((order.created_at || "").replace(/-/g, "/")).getTime(),
+          },
+        }));
+
+      active.sort((a: any, b: any) => a.createdAt.toMillis() - b.createdAt.toMillis());
+
+      let newlyAcceptedCount = 0;
+      let latestAcceptedOrder: any = null;
+      active.forEach((order: any) => {
+        const isAccepted =
+          order.order_status === "accepted" ||
+          order.order_status === "received" ||
+          order.status === "accepted" ||
+          order.status === "received";
+        const key = String(order.id);
+        if (isAccepted && !knownAcceptedOrders.current.has(key)) {
+          knownAcceptedOrders.current.add(key);
+          if (!isFirstKitchenLoad.current) {
+            newlyAcceptedCount++;
+            latestAcceptedOrder = order;
+          }
+        }
+      });
+
+      if (newlyAcceptedCount > 0 && latestAcceptedOrder) {
+        playKitchenChime();
+        const tableInfo = latestAcceptedOrder.table_number
+          ? ` (Table ${latestAcceptedOrder.table_number.replace(/[^0-9]/g, "") || latestAcceptedOrder.table_number})`
+          : "";
+        showToast(
+          `🔔 New Order Accepted: #${latestAcceptedOrder.orderId || latestAcceptedOrder.id}${tableInfo} is ready for kitchen preparation!`,
+          "info"
+        );
+      }
+
+      isFirstKitchenLoad.current = false;
+      setOrders(active);
+    },
+    [playKitchenChime, showToast]
+  );
+
   useEffect(() => {
     fetchKitchenData();
+
+    // Sync menu/stock changes across tabs without polling menu every 5s
+    try {
+      const invChannel = new BroadcastChannel("qep_inventory_channel");
+      invChannel.onmessage = (event) => {
+        if (event.data?.type === "STOCK_UPDATED" || event.data?.type === "MENU_UPDATED") {
+          getMenuItems({ per_page: 200, status: "approved" })
+            .then((res) => setMenu(res.items || []))
+            .catch(() => {});
+        }
+      };
+      return () => invChannel.close();
+    } catch {}
   }, []);
 
-  // Real-time SSE updates for kitchen display queue
-  useSSE({
-    endpoint: "/sse/orders",
-    eventName: "orders_update",
-    onMessage: () => {
-      fetchKitchenData();
-    },
-    fallbackPoll: fetchKitchenData,
-    fallbackIntervalMs: 8000,
-  });
+  // Consume shared OrdersStreamContext payload directly (zero extra REST calls on SSE tick)
+  useEffect(() => {
+    if (streamUpdatedAt === 0) return;
+    applyActiveKitchenOrders(streamOrders);
+  }, [streamOrders, streamUpdatedAt, applyActiveKitchenOrders]);
 
   const handleStatusChange = async (orderId: string, nextStatus: string) => {
     try {
       await changeOrderStatus(Number(orderId), nextStatus as any);
       showToast(`Order status updated to ${nextStatus}`, "success");
-      fetchKitchenData();
+      await refreshActiveOrders();
     } catch (error: any) {
       showToast(error.message || "Failed to update order status", "error");
     }

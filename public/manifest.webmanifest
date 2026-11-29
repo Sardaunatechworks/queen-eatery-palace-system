@@ -1,0 +1,21 @@
+{
+  "name": "Queen's Palace Eatery & Event Hall",
+  "short_name": "Queen's Palace",
+  "description": "Online-first, offline-resilient POS, Kitchen & Restaurant Management Platform",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#8B1E1E",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/queen-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

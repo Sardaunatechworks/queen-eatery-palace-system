@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
+import { usePolledResource } from '../../lib/pollingManager';
 import {
   Clock,
   CheckCircle2,
@@ -66,9 +66,9 @@ export const GuestOrderTrackingPage: React.FC = () => {
     order?.order_status === 'cancelled' ||
     order?.order_status === 'rejected';
 
-  useVisibilityPolling(
+  usePolledResource(
+    'guest_order_tracking',
     () => loadOrder(false),
-    6000,
     !!guestToken && !isTerminalOrder
   );
 

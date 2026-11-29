@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import { apiClient } from '../lib/apiClient';
+import { apiClient, clearApiCache } from '../lib/apiClient';
+import { pollingManager } from '../lib/pollingManager';
 import { useSSE } from '../hooks/useSSE';
 import type { UserProfile, ApiResponse, UserRole, UserPermissions } from '../types';
 
@@ -43,6 +44,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signOut = useCallback(async () => {
+    pollingManager.stopAll();
+    clearApiCache();
     try {
       await apiClient.post('/auth/logout').catch(() => {});
     } finally {
@@ -94,14 +97,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     verifySession();
   }, [verifySession]);
 
-  // Real-time SSE profile and permissions stream
+  // Real-time SSE profile and permissions stream (60s cadence + Last-Event-ID heartbeat)
   useSSE({
     endpoint: '/sse/profile',
     eventName: 'profile_update',
     enabled: !!user,
-    fallbackIntervalMs: 15000,
+    fallbackIntervalMs: 60000,
     onMessage: (profileData: any) => {
       if (profileData && profileData.uid) {
+        if (profileData.status && profileData.status !== 'active') {
+          void signOut();
+          return;
+        }
         setUser((prev) => {
           if (!prev) return profileData;
           // Sync if permissions, role, status or photo changed
@@ -153,33 +160,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [verifySession]);
-
-  // Poll account status periodically as safety net
-  useEffect(() => {
-    if (!user) return;
-
-    const checkStatus = async () => {
-      if (document.hidden) return;
-      try {
-        const response = await apiClient.get<ApiResponse<{ profile: UserProfile }>>('/auth/me');
-        if (response.success && response.data?.profile) {
-          const fresh = response.data.profile;
-          setUser((prev) => {
-            if (JSON.stringify(prev) === JSON.stringify(fresh)) return prev;
-            return fresh;
-          });
-        }
-      } catch (err: any) {
-        // ONLY sign out if explicitly 401 Unauthorized (session revoked or suspended)
-        if (err?.status === 401) {
-          await signOut();
-        }
-      }
-    };
-
-    const interval = setInterval(checkStatus, 60000); // Check every 60s (reduced from 15s to prevent refresh storms)
-    return () => clearInterval(interval);
-  }, [user, signOut]);
 
   const isStaff = !!user && ['super_admin', 'admin', 'cashier', 'kitchen'].includes(user.role);
   const isAdmin = !!user && ['super_admin', 'admin'].includes(user.role);

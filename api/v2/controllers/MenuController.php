@@ -50,7 +50,11 @@ class MenuController
         $page    = max(1, (int) ($_GET['page'] ?? 1));
         $perPage = min(MAX_PAGE_SIZE, max(1, (int) ($_GET['per_page'] ?? DEFAULT_PAGE_SIZE)));
 
-        Response::paginated($result['data'], $result['total'], $page, $perPage);
+        if ($isStaff) {
+            Response::paginated($result['data'], $result['total'], $page, $perPage);
+        } else {
+            Response::paginatedPublicCached($result['data'], $result['total'], $page, $perPage, 60, 300);
+        }
     }
 
     /**

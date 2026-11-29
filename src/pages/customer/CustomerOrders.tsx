@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../context/AuthContext";
-import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
+import { usePolledResource } from "../../lib/pollingManager";
 import { Order } from "../admin/OrdersView";
 import { format } from "date-fns";
 import { Clock, MapPin, Package, Receipt, CheckCircle2, Timer } from "lucide-react";
@@ -36,7 +36,7 @@ export const CustomerOrders: React.FC = () => {
     fetchMyOrders();
   }, [profile, fetchMyOrders]);
 
-  useVisibilityPolling(fetchMyOrders, 10000, !!profile);
+  usePolledResource("customer_orders", fetchMyOrders, !!profile);
 
   if (loading) {
     return (

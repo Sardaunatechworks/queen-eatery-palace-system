@@ -46,8 +46,11 @@ class SSEController
         // Set browser native EventSource retry interval (5000ms = 5s)
         echo "retry: 5000\n";
 
-        // Dispatch current active orders snapshot only if changed since client's Last-Event-ID
-        $orders = (new \App\Services\OrderService())->listActiveOrders();
+        // Dispatch targeted active orders snapshot ('kitchen' vs 'cashier') only if changed
+        $view = isset($_GET['view']) && in_array($_GET['view'], ['kitchen', 'cashier'], true)
+            ? (string) $_GET['view']
+            : null;
+        $orders = (new \App\Services\OrderService())->listActiveOrders($view);
         $this->sendSnapshotOrHeartbeat('orders_update', $orders);
 
         // Immediate clean exit to release the PHP worker thread
@@ -82,11 +85,11 @@ class SSEController
         $userId = (int) ($payload['sub'] ?? 0);
         $roleName = (string) ($payload['role'] ?? '');
 
-        // Set browser native EventSource retry interval (10000ms = 10s)
-        echo "retry: 10000\n";
+        // Set browser native EventSource retry interval (30000ms = 30s)
+        echo "retry: 30000\n";
 
-        // Dispatch current unread notifications only if changed since client's Last-Event-ID
-        $res = NotificationRepository::getForUser($userId, $roleName, 1, 25);
+        // Dispatch current unread notifications only if changed (skip COUNT query)
+        $res = NotificationRepository::getForUser($userId, $roleName, 1, 25, false);
         $this->sendSnapshotOrHeartbeat('notifications_update', $res['data'] ?? []);
 
         // Immediate clean exit to release the PHP worker thread
@@ -123,8 +126,8 @@ class SSEController
             $this->sendErrorAndExit('User not found');
         }
 
-        // Set browser native EventSource retry interval (5000ms = 5s)
-        echo "retry: 5000\n";
+        // Set browser native EventSource retry interval (60000ms = 60s; instant changes still arrive via BroadcastChannel)
+        echo "retry: 60000\n";
 
         $profileData = (new \App\Services\AuthService())->getProfile(['id' => $userId]);
         $this->sendSnapshotOrHeartbeat('profile_update', $profileData['data']['profile'] ?? []);
@@ -138,6 +141,12 @@ class SSEController
 
     private function setupSSEHeaders(): void
     {
+        // Never compress SSE streams (prevents proxy buffering & worker stalls)
+        if (function_exists('apache_setenv')) {
+            @apache_setenv('no-gzip', '1');
+        }
+        @ini_set('zlib.output_compression', '0');
+
         // Clean any existing buffer
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -158,14 +167,16 @@ class SSEController
         $lastEventId = trim((string) ($_SERVER['HTTP_LAST_EVENT_ID'] ?? ''));
 
         if ($lastEventId !== '' && hash_equals($etag, $lastEventId)) {
-            echo "id: {$etag}\n";
-            echo "event: heartbeat\n";
-            echo "data: {}\n\n";
+            $wire = "id: {$etag}\nevent: heartbeat\ndata: {}\n\n";
         } else {
-            echo "id: {$etag}\n";
-            echo "event: {$event}\n";
-            echo "data: " . ($json !== false ? $json : '[]') . "\n\n";
+            $wire = "id: {$etag}\nevent: {$event}\ndata: " . ($json !== false ? $json : '[]') . "\n\n";
         }
+
+        if (class_exists(\App\Services\RequestMetricsService::class)) {
+            \App\Services\RequestMetricsService::record(200, strlen($wire) + 15);
+        }
+
+        echo $wire;
 
         if (ob_get_level() > 0) {
             ob_flush();

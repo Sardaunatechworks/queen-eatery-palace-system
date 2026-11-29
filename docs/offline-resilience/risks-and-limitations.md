@@ -1,0 +1,7 @@
+# Outstanding Risks, Constraints & Recommendations
+
+1. **DirectAdmin Suspension Blocker:** Production `api.queenspalaceeatery.com` cannot serve traffic until the Go54 hosting account is unsuspended / upgraded to the **60 GB** plan. Deploy the new `api/` and Vercel build immediately upon unsuspension so legacy unoptimised polling does not resume.
+2. **Historical Day 4 & Day 11 Spike Attribution:** Once DirectAdmin access is restored, download the raw Apache access logs for Day 4 and Day 11 to confirm whether a specific scraper IP or hotlinked asset caused the 13.92 GB spike and block offending IPs in DirectAdmin if needed.
+3. **Starlink Hardware Prerequisite for LAN Continuity:** Offline multi-device LAN operation requires installing the dedicated local Ubuntu/Docker mini-PC (`ops/local-server/`) plus a Starlink Ethernet Adapter and managed Wi-Fi router separating Staff (`192.168.10.0/24`) and Guest (`192.168.20.0/24`) subnets. Until that box is installed on-site, the app runs in optimised Cloud-only mode.
+4. **External Payment Gateways Offline:** Paystack and bank transfer verification inherently require internet connectivity; staff must follow the Cash or Pending-Transfer verification workflow during Starlink outages.
+5. **Dual Stock Columns (`menu_items.quantity_available` & `inventory.quantity`):** Preserved for backward compatibility; all mutations must continue routing exclusively through `InventoryService` and `SyncService`.

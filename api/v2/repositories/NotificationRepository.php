@@ -36,8 +36,13 @@ class NotificationRepository
     /**
      * Get notifications for a user (by user_id or role_target).
      */
-    public static function getForUser(int $userId, string $role, int $page = 1, int $perPage = 20): array
-    {
+    public static function getForUser(
+        int $userId,
+        string $role,
+        int $page = 1,
+        int $perPage = 20,
+        bool $includeTotal = true
+    ): array {
         $db = Database::getConnection();
         $offset = ($page - 1) * $perPage;
 
@@ -49,14 +54,17 @@ class NotificationRepository
             ? "(user_id = :uid OR role_target IN ('admin', 'super_admin') OR (role_target IS NULL AND user_id IS NULL))"
             : "(user_id = :uid OR role_target = :role OR (role_target IS NULL AND user_id IS NULL))";
 
-        // Count
-        $countStmt = $db->prepare("SELECT COUNT(id) FROM notifications WHERE {$roleCondition}");
-        $params = ['uid' => $userId];
-        if (!$isAdminRole) {
-            $params['role'] = $role;
+        // Count (skipped on lightweight SSE snapshots)
+        $total = 0;
+        if ($includeTotal) {
+            $countStmt = $db->prepare("SELECT COUNT(id) FROM notifications WHERE {$roleCondition}");
+            $params = ['uid' => $userId];
+            if (!$isAdminRole) {
+                $params['role'] = $role;
+            }
+            $countStmt->execute($params);
+            $total = (int) $countStmt->fetchColumn();
         }
-        $countStmt->execute($params);
-        $total = (int) $countStmt->fetchColumn();
 
         // Fetch
         $stmt = $db->prepare("

@@ -482,6 +482,10 @@ export const Landing: React.FC = () => {
                     <img
                       src={resolveMediaUrl(extraImg)}
                       alt={`Dining atmosphere preview ${idx + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      width={320}
+                      height={240}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   </div>
@@ -541,6 +545,10 @@ export const Landing: React.FC = () => {
               <img
                 src={resolveMediaUrl(cmsData.about.imageUrl)}
                 alt="About Queen's Palace"
+                loading="lazy"
+                decoding="async"
+                width={640}
+                height={480}
                 className="w-full h-full object-cover"
               />
             </div>
@@ -605,6 +613,10 @@ export const Landing: React.FC = () => {
                       <img
                         src={resolveMediaUrl(item.image_path || item.image)}
                         alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        width={400}
+                        height={300}
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
@@ -662,6 +674,10 @@ export const Landing: React.FC = () => {
                       <img
                         src={resolveMediaUrl(srv.imageUrl)}
                         alt={srv.title}
+                        loading="lazy"
+                        decoding="async"
+                        width={480}
+                        height={300}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     </div>
@@ -727,6 +743,10 @@ export const Landing: React.FC = () => {
                   <img
                     src={resolveMediaUrl(url)}
                     alt={`Event Hall view ${i + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    width={400}
+                    height={400}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                 </div>

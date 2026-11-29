@@ -21,7 +21,9 @@ class OrderRepository
     public static function getNextOrderNumber(): string
     {
         $db = Database::getConnection();
-        $datePrefix = 'QEP-' . date('Ymd') . '-';
+        $isLocal = class_exists(\App\Services\SyncService::class) && \App\Services\SyncService::isLocalNode();
+        $prefix = $isLocal ? 'QEPL-' : 'QEP-';
+        $datePrefix = $prefix . date('Ymd') . '-';
 
         // Increment counter atomically
         $stmt = $db->prepare('
@@ -269,31 +271,58 @@ class OrderRepository
      * Find active workflow orders for cashier monitor and management.
      * Includes submitted (new QR guest orders), pending, accepted, preparing, ready, and served.
      */
-    public static function findActiveOrders(): array
+    /**
+     * Find active workflow orders for real-time POS / Kitchen tracking.
+     * Supports targeted `$view` ('kitchen' vs 'cashier') to trim unnecessary payload bytes.
+     */
+    public static function findActiveOrders(?string $view = null): array
     {
         $db = Database::getConnection();
-        $sql = '
-            SELECT o.*,
-                   u.full_name AS customer_user_name,
-                   u.email AS customer_email,
-                   u.phone AS customer_user_phone,
-                   c.full_name AS cashier_name,
-                   rt.name AS table_label,
-                   rt.table_number AS rt_table_number,
-                   ed.full_name AS editor_name
-            FROM orders o
-            LEFT JOIN users u ON o.customer_id = u.id
-            LEFT JOIN users c ON o.cashier_id = c.id
-            LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
-            LEFT JOIN users ed ON o.edited_by = ed.id
-            WHERE o.order_status IN ("submitted", "pending", "accepted", "preparing", "ready", "served")
-              AND (
-                  o.source = "qr_guest"
-                  OR o.source = "cashier"
-                  OR (o.source IN ("online_customer", "customer") AND o.payment_status = "paid")
-              )
-            ORDER BY o.created_at ASC
-        ';
+
+        if ($view === 'kitchen') {
+            $sql = '
+                SELECT o.id, o.order_number, o.source, o.order_type,
+                       o.table_id, o.table_number, o.guest_name,
+                       o.order_status, o.payment_status, o.notes,
+                       o.is_edited, o.edited_at, o.edit_reason,
+                       o.created_at, o.updated_at,
+                       rt.name AS table_label,
+                       rt.table_number AS rt_table_number
+                FROM orders o
+                LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+                WHERE o.order_status IN ("accepted", "preparing", "ready")
+                  AND (
+                      o.source = "qr_guest"
+                      OR o.source = "cashier"
+                      OR (o.source IN ("online_customer", "customer") AND o.payment_status = "paid")
+                  )
+                ORDER BY o.created_at ASC
+            ';
+        } else {
+            $sql = '
+                SELECT o.*,
+                       u.full_name AS customer_user_name,
+                       u.email AS customer_email,
+                       u.phone AS customer_user_phone,
+                       c.full_name AS cashier_name,
+                       rt.name AS table_label,
+                       rt.table_number AS rt_table_number,
+                       ed.full_name AS editor_name
+                FROM orders o
+                LEFT JOIN users u ON o.customer_id = u.id
+                LEFT JOIN users c ON o.cashier_id = c.id
+                LEFT JOIN restaurant_tables rt ON o.table_id = rt.id
+                LEFT JOIN users ed ON o.edited_by = ed.id
+                WHERE o.order_status IN ("submitted", "pending", "accepted", "preparing", "ready", "served")
+                  AND (
+                      o.source = "qr_guest"
+                      OR o.source = "cashier"
+                      OR (o.source IN ("online_customer", "customer") AND o.payment_status = "paid")
+                  )
+                ORDER BY o.created_at ASC
+            ';
+        }
+
         $stmt = self::executeWithSchemaCheck($db, $sql);
         $records = $stmt->fetchAll();
 
@@ -470,13 +499,19 @@ class OrderRepository
     public static function create(array $data): int
     {
         $db = Database::getConnection();
+        if (class_exists(\App\Services\SyncService::class)) {
+            \App\Services\SyncService::ensureSyncSchema($db);
+        }
+
         $stmt = $db->prepare('
             INSERT INTO orders (
+                order_uuid, origin_node_id, sync_state,
                 order_number, customer_id, cashier_id, customer_name, cashier_name, guest_name,
                 guest_access_token, idempotency_token, source, table_id, table_number,
                 order_type, subtotal, packaging_quantity, packaging_unit_price, packaging_fee,
                 delivery_fee, discount_amount, total, payment_status, payment_method, payment_timing, order_status, delivery_address, notes
             ) VALUES (
+                :order_uuid, :origin_node_id, :sync_state,
                 :order_number, :customer_id, :cashier_id, :customer_name, :cashier_name, :guest_name,
                 :guest_access_token, :idempotency_token, :source, :table_id, :table_number,
                 :order_type, :subtotal, :packaging_quantity, :packaging_unit_price, :packaging_fee,
@@ -485,6 +520,9 @@ class OrderRepository
         ');
 
         $stmt->execute([
+            'order_uuid'           => $data['order_uuid'] ?? (class_exists(\App\Services\SyncService::class) ? \App\Services\SyncService::uuidV4() : null),
+            'origin_node_id'       => $data['origin_node_id'] ?? (class_exists(\App\Services\SyncService::class) ? \App\Services\SyncService::getNodeId() : 'cloud'),
+            'sync_state'           => $data['sync_state'] ?? 'synced',
             'order_number'         => $data['order_number'],
             'customer_id'          => $data['customer_id'] ?? null,
             'cashier_id'           => $data['cashier_id'] ?? null,

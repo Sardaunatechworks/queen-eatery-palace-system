@@ -630,6 +630,10 @@ export const InventoryManagement: React.FC = () => {
                               <img
                                 src={resolveMediaUrl(item.item_image) || "/queen-logo.png"}
                                 alt={item.item_name}
+                                loading="lazy"
+                                decoding="async"
+                                width={40}
+                                height={40}
                                 className="w-10 h-10 rounded-lg object-cover bg-stone-100 border border-stone-200 shrink-0"
                                 onError={(e) => {
                                   (e.target as HTMLImageElement).src = "/queen-logo.png";

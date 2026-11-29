@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { connectivityManager, useConnectivity } from "../lib/connectivityManager";
 
 export interface UseSSEOptions {
   endpoint: string;
@@ -25,6 +26,7 @@ export function useSSE({
 }: UseSSEOptions): void {
   const savedOnMessage = useRef(onMessage);
   const savedFallbackPoll = useRef(fallbackPoll);
+  const { activeBaseUrl } = useConnectivity();
 
   useEffect(() => {
     savedOnMessage.current = onMessage;
@@ -42,7 +44,7 @@ export function useSSE({
     let pollInterval: ReturnType<typeof setInterval> | null = null;
     let isMounted = true;
 
-    const API_BASE = import.meta.env.VITE_API_URL || "https://api.queenspalaceeatery.com";
+    const API_BASE = activeBaseUrl || connectivityManager.getActiveApiBaseUrl();
 
     const startPollingFallback = () => {
       if (pollInterval || !savedFallbackPoll.current || !isMounted) return;
@@ -152,5 +154,5 @@ export function useSSE({
       disconnect();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [endpoint, eventName, fallbackIntervalMs, enabled]);
+  }, [endpoint, eventName, fallbackIntervalMs, enabled, activeBaseUrl]);
 }

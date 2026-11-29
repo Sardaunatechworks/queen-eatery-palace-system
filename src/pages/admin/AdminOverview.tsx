@@ -3,7 +3,7 @@ import { getAdminDashboard, getDashboardOverview, getSalesReport, getTransaction
 import { getActiveOrders } from "../../services/orderService";
 import type { DashboardOverviewData, SalesReportData, Transaction } from "../../types";
 import { formatNaira } from "../../utils/format";
-import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
+import { usePolledResource } from "../../lib/pollingManager";
 import { StatCard, Badge } from "../../components/ui";
 import { 
   ArrowRight,
@@ -92,7 +92,7 @@ export const AdminOverview: React.FC = () => {
     fetchStats();
   }, [fetchStats]);
 
-  useVisibilityPolling(fetchStats, 30000);
+  usePolledResource("admin_dashboard_summary", fetchStats);
 
   const getStatusBadge = (status: string) => {
     switch (status) {

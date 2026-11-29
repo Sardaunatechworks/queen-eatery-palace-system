@@ -36,6 +36,49 @@ class OrderService
     public function createOrder(array $input, array $authUser): array
     {
         $db = Database::getConnection();
+        SyncService::ensureSyncSchema($db);
+
+        // 0. Client Idempotency Check (prevents duplicate orders across network retries)
+        $idemKey = SyncService::extractIdempotencyKey($input);
+        if ($idemKey !== null) {
+            $idemStmt = $db->prepare('SELECT * FROM orders WHERE idempotency_token = :idem LIMIT 1');
+            $idemStmt->execute(['idem' => $idemKey]);
+            $existingOrder = $idemStmt->fetch();
+            if ($existingOrder) {
+                return [
+                    'success' => true,
+                    'message' => 'Order already recorded (idempotent replay)',
+                    'data'    => [
+                        'id'                   => (int) $existingOrder['id'],
+                        'order_id'             => (string) $existingOrder['id'],
+                        'order_uuid'           => $existingOrder['order_uuid'] ?? null,
+                        'order_number'         => $existingOrder['order_number'],
+                        'orderNumber'          => $existingOrder['order_number'],
+                        'subtotal'             => (float) $existingOrder['subtotal'],
+                        'packaging_quantity'   => (int) ($existingOrder['packaging_quantity'] ?? 0),
+                        'packaging_unit_price' => (float) ($existingOrder['packaging_unit_price'] ?? 0),
+                        'packaging_fee'        => (float) ($existingOrder['packaging_fee'] ?? 0),
+                        'total'                => (float) $existingOrder['total'],
+                        'total_amount'         => (float) $existingOrder['total'],
+                        'order_status'         => $existingOrder['order_status'],
+                        'status'               => $existingOrder['order_status'],
+                        'payment_status'       => $existingOrder['payment_status'],
+                        'payment_method'       => $existingOrder['payment_method'],
+                        'sync_state'           => $existingOrder['sync_state'] ?? 'synced',
+                    ],
+                ];
+            }
+        }
+
+        // Offline Financial Safety Guard: never allow Paystack initiation on disconnected Local node
+        $requestedMethod = strtolower((string) ($input['payment_method'] ?? 'cash'));
+        if (SyncService::isLocalNode() && $requestedMethod === 'paystack') {
+            return [
+                'success' => false,
+                'message' => 'Online Paystack checkout requires internet connectivity. Please record Cash or wait for connection recovery.',
+            ];
+        }
+
         $db->beginTransaction();
 
         try {
@@ -124,11 +167,27 @@ class OrderService
 
             $paymentMethod = $input['payment_method'] ?? 'cash';
             $isCashierOrder = ($source === 'cashier');
-            $isImmediatePayment = $isCashierOrder || in_array($paymentMethod, ['cash', 'pos', 'transfer', 'bank_transfer'], true);
+            $isLocalOffline = SyncService::isLocalNode();
 
-            // Counter orders at cashier register or immediate payment methods start as 'accepted' and 'paid'.
-            $orderStatus = $isImmediatePayment ? 'accepted' : 'pending';
+            // Offline safety: bank transfers & POS claims offline remain 'pending' until verified; only cash is settled locally
+            if ($isLocalOffline) {
+                $isImmediatePayment = ($paymentMethod === 'cash');
+            } else {
+                $isImmediatePayment = $isCashierOrder || in_array($paymentMethod, ['cash', 'pos', 'transfer', 'bank_transfer'], true);
+            }
+
+            $orderStatus = ($isCashierOrder || $isImmediatePayment) ? 'accepted' : 'pending';
             $paymentStatus = $isImmediatePayment ? 'paid' : 'pending';
+
+            // Option 2 Starlink Outage Policy: queue remote online customer orders for Cashier confirmation when restaurant link is down
+            $restaurantOfflineQueue = !$isLocalOffline
+                && in_array($source, ['online_customer', 'customer'], true)
+                && SyncService::isRestaurantLinkOffline($db);
+
+            $syncState = $isLocalOffline
+                ? 'pending_sync'
+                : ($restaurantOfflineQueue ? 'pending_restaurant_confirmation' : 'synced');
+            $orderUuid = SyncService::uuidV4();
 
             // Authoritative Pricing Calculation via PricingService
             $explicitPackaging = isset($input['packaging_quantity']) ? (int) $input['packaging_quantity'] : null;
@@ -143,8 +202,12 @@ class OrderService
                 $discountAmount
             );
 
-            // 4. Insert Order Header with immutable packaging snapshot
+            // 4. Insert Order Header with immutable packaging snapshot + UUID
             $orderId = OrderRepository::create([
+                'order_uuid'           => $orderUuid,
+                'origin_node_id'       => SyncService::getNodeId(),
+                'sync_state'           => $syncState,
+                'idempotency_token'    => $idemKey,
                 'order_number'         => $orderNumber,
                 'customer_id'          => $customerId,
                 'cashier_id'           => $cashierId,
@@ -173,10 +236,12 @@ class OrderService
             $deductResult = InventoryService::deductStock($itemsToProcess, "ORDER_{$orderNumber}", (int) $authUser['id']);
             $lowStockTriggered = $deductResult['low_stock_triggered'] ?? [];
 
-            // 7. If paid immediately (Cash/POS/Transfer at counter), insert transaction
+            // 7. If paid immediately (Cash at counter, or online immediate), insert transaction
+            $txSnapshot = null;
             if ($isImmediatePayment) {
                 $refPrefix = strtoupper($paymentMethod);
                 $payRef = $refPrefix . '_' . bin2hex(random_bytes(6));
+                $txUuid = SyncService::uuidV4();
                 TransactionRepository::create(
                     $orderId,
                     $payRef,
@@ -185,6 +250,50 @@ class OrderService
                     'success',
                     $isCashierOrder ? 'cashier' : 'counter',
                     date('Y-m-d H:i:s')
+                );
+                $txSnapshot = [
+                    'transaction_uuid'      => $txUuid,
+                    'transaction_reference' => $payRef,
+                    'amount'                => $pricing['grand_total'],
+                    'payment_method'        => $paymentMethod,
+                    'created_at'            => gmdate('Y-m-d H:i:s'),
+                ];
+            }
+
+            // 7b. Transactional Outbox (committed atomically with order, items & stock movements on Local node)
+            if ($isLocalOffline) {
+                SyncService::enqueueOutboxEvent(
+                    $db,
+                    'order',
+                    $orderUuid,
+                    'order.created',
+                    [
+                        'order_uuid'           => $orderUuid,
+                        'order_number'         => $orderNumber,
+                        'customer_id'          => $customerId,
+                        'cashier_id'           => $cashierId,
+                        'customer_name'        => Sanitizer::clean($input['customer_name'] ?? $authUser['name'] ?? 'Counter Customer'),
+                        'customer_phone'       => Sanitizer::clean($input['customer_phone'] ?? $authUser['phone'] ?? ''),
+                        'source'               => $source,
+                        'order_type'           => $input['order_type'] ?? 'pickup',
+                        'subtotal'             => $pricing['subtotal'],
+                        'packaging_quantity'   => $pricing['packaging_quantity'],
+                        'packaging_unit_price' => $pricing['packaging_unit_price'],
+                        'packaging_fee'        => $pricing['packaging_fee'],
+                        'delivery_fee'         => $pricing['delivery_fee'],
+                        'discount_amount'      => $pricing['discount_amount'],
+                        'total'                => $pricing['grand_total'],
+                        'payment_status'       => $paymentStatus,
+                        'payment_method'       => $paymentMethod,
+                        'order_status'         => $orderStatus,
+                        'delivery_address'     => isset($input['delivery_address']) ? Sanitizer::clean($input['delivery_address']) : null,
+                        'notes'                => isset($input['notes']) ? Sanitizer::clean($input['notes']) : null,
+                        'idempotency_token'    => $idemKey,
+                        'created_at'           => gmdate('Y-m-d H:i:s'),
+                        'items'                => $itemsToProcess,
+                        'transaction'          => $txSnapshot,
+                    ],
+                    $idemKey ? "order.created:{$idemKey}" : "order.created:{$orderUuid}"
                 );
             }
 
@@ -218,20 +327,23 @@ class OrderService
                 'success' => true,
                 'message' => 'Order placed successfully',
                 'data'    => [
-                    'id'                   => $orderId,
-                    'order_id'             => (string) $orderId,
-                    'order_number'         => $orderNumber,
-                    'orderNumber'          => $orderNumber,
-                    'subtotal'             => $pricing['subtotal'],
-                    'packaging_quantity'   => $pricing['packaging_quantity'],
-                    'packaging_unit_price' => $pricing['packaging_unit_price'],
-                    'packaging_fee'        => $pricing['packaging_fee'],
-                    'total'                => $pricing['grand_total'],
-                    'total_amount'         => $pricing['grand_total'],
-                    'order_status'         => $orderStatus,
-                    'status'               => $orderStatus,
-                    'payment_status'       => $paymentStatus,
-                    'payment_method'       => $paymentMethod,
+                    'id'                                 => $orderId,
+                    'order_id'                           => (string) $orderId,
+                    'order_uuid'                         => $orderUuid,
+                    'order_number'                       => $orderNumber,
+                    'orderNumber'                        => $orderNumber,
+                    'subtotal'                           => $pricing['subtotal'],
+                    'packaging_quantity'                 => $pricing['packaging_quantity'],
+                    'packaging_unit_price'               => $pricing['packaging_unit_price'],
+                    'packaging_fee'                      => $pricing['packaging_fee'],
+                    'total'                              => $pricing['grand_total'],
+                    'total_amount'                       => $pricing['grand_total'],
+                    'order_status'                       => $orderStatus,
+                    'status'                             => $orderStatus,
+                    'payment_status'                     => $paymentStatus,
+                    'payment_method'                     => $paymentMethod,
+                    'sync_state'                         => $syncState,
+                    'queued_for_restaurant_confirmation' => $restaurantOfflineQueue,
                 ],
             ];
         } catch (\Throwable $e) {
@@ -321,6 +433,32 @@ class OrderService
                         }
                     }
                 }
+            }
+
+            if (SyncService::isLocalNode() && !empty($order['order_uuid'])) {
+                $parentEventStmt = $db->prepare("
+                    SELECT event_id FROM sync_outbox
+                    WHERE entity_uuid = :uuid AND operation = 'order.created' AND status != 'synced'
+                    LIMIT 1
+                ");
+                $parentEventStmt->execute(['uuid' => $order['order_uuid']]);
+                $depEventId = $parentEventStmt->fetchColumn() ?: null;
+
+                SyncService::enqueueOutboxEvent(
+                    $db,
+                    'order',
+                    (string) $order['order_uuid'],
+                    'order.status_updated',
+                    [
+                        'order_uuid'   => $order['order_uuid'],
+                        'order_number' => $order['order_number'],
+                        'from_status'  => $oldStatus,
+                        'to_status'    => $newStatus,
+                        'actor_id'     => (int) $authUser['id'],
+                    ],
+                    null,
+                    $depEventId ? (string) $depEventId : null
+                );
             }
 
             $db->commit();
@@ -574,6 +712,14 @@ class OrderService
      */
     public function recordPayment(int $orderId, string $method, float $amount, array $authUser): array
     {
+        if (SyncService::isLocalNode() && strtolower($method) === 'paystack') {
+            return [
+                'success' => false,
+                'message' => 'Paystack verification requires internet connectivity. Please record Cash or wait until online.',
+                'code'    => 400,
+            ];
+        }
+
         $cashierId = (int) $authUser['id'];
         $db = Database::getConnection();
         $db->beginTransaction();
@@ -585,40 +731,77 @@ class OrderService
                 return ['success' => false, 'message' => 'Order not found', 'code' => 404];
             }
 
+            $isOfflineTransferClaim = SyncService::isLocalNode() && strtolower($method) !== 'cash';
+            $recordedStatus = $isOfflineTransferClaim ? 'pending' : 'paid';
+            $txPaymentStatus = $isOfflineTransferClaim ? 'pending' : 'success';
+            $finalAmount = $amount > 0 ? $amount : (float) $order['total'];
+
             // Create transaction record
             $ref = strtoupper($method) . '_' . bin2hex(random_bytes(6));
+            $txUuid = SyncService::uuidV4();
             TransactionRepository::create(
                 $orderId,
                 $ref,
-                $amount > 0 ? $amount : (float) $order['total'],
+                $finalAmount,
                 $method,
-                'success',
+                $txPaymentStatus,
                 'cashier',
-                date('Y-m-d H:i:s')
+                $isOfflineTransferClaim ? null : date('Y-m-d H:i:s')
             );
 
             // Update order payment status
-            OrderRepository::updatePaymentStatus($orderId, 'paid', $method);
+            OrderRepository::updatePaymentStatus($orderId, $recordedStatus, $method);
 
-            // If order was already served, complete it
-            if ($order['order_status'] === 'served') {
+            // If order was already served and genuinely paid, complete it
+            if ($order['order_status'] === 'served' && $recordedStatus === 'paid') {
                 OrderRepository::updateStatus($orderId, 'completed');
+            }
+
+            if (SyncService::isLocalNode() && !empty($order['order_uuid'])) {
+                $parentEventStmt = $db->prepare("
+                    SELECT event_id FROM sync_outbox
+                    WHERE entity_uuid = :uuid AND operation = 'order.created' AND status != 'synced'
+                    LIMIT 1
+                ");
+                $parentEventStmt->execute(['uuid' => $order['order_uuid']]);
+                $depEventId = $parentEventStmt->fetchColumn() ?: null;
+
+                SyncService::enqueueOutboxEvent(
+                    $db,
+                    'transaction',
+                    $txUuid,
+                    $recordedStatus === 'paid' ? 'payment.cash_recorded' : 'payment.transfer_claimed',
+                    [
+                        'order_uuid'            => $order['order_uuid'],
+                        'order_number'          => $order['order_number'],
+                        'transaction_uuid'      => $txUuid,
+                        'transaction_reference' => $ref,
+                        'amount'                => $finalAmount,
+                        'payment_method'        => $method,
+                        'cashier_id'            => $cashierId,
+                        'occurred_at'           => gmdate('Y-m-d H:i:s'),
+                    ],
+                    "payment:{$ref}",
+                    $depEventId ? (string) $depEventId : null
+                );
             }
 
             $db->commit();
 
             try {
-                AuditService::create($cashierId, 'order.payment', 'orders', $orderId, "Recorded payment for {$order['order_number']} via {$method}");
+                AuditService::create($cashierId, 'order.payment', 'orders', $orderId, "Recorded payment for {$order['order_number']} via {$method} ({$recordedStatus})");
             } catch (\Throwable $e) {}
 
             return [
                 'success' => true,
-                'message' => "Payment recorded successfully for order {$order['order_number']}",
+                'message' => $isOfflineTransferClaim
+                    ? "Transfer claim recorded as PENDING verification for order {$order['order_number']}"
+                    : "Payment recorded successfully for order {$order['order_number']}",
                 'data'    => [
                     'order_id'       => $orderId,
-                    'payment_status' => 'paid',
+                    'payment_status' => $recordedStatus,
                     'payment_method' => $method,
-                    'order_status'   => $order['order_status'] === 'served' ? 'completed' : $order['order_status'],
+                    'order_status'   => ($order['order_status'] === 'served' && $recordedStatus === 'paid') ? 'completed' : $order['order_status'],
                 ],
             ];
         } catch (\Throwable $e) {
@@ -790,9 +973,9 @@ class OrderService
     /**
      * List active workflow orders (kitchen & cashier screen).
      */
-    public function listActiveOrders(): array
+    public function listActiveOrders(?string $view = null): array
     {
-        $orders = OrderRepository::findActiveOrders();
+        $orders = OrderRepository::findActiveOrders($view);
 
         if (!empty($orders)) {
             $orderIds = array_column($orders, 'id');

@@ -784,6 +784,10 @@ export const MenuManagement: React.FC = () => {
                         <img
                           src={itemImage}
                           alt={item.name}
+                          loading="lazy"
+                          decoding="async"
+                          width={40}
+                          height={40}
                           className="w-10 h-10 rounded-md object-cover border border-stone-200 bg-stone-100"
                           referrerPolicy="no-referrer"
                           onError={(e) => {

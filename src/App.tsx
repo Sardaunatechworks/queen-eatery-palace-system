@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { OrdersStreamProvider } from './context/OrdersStreamContext';
 import { ToastProvider } from './context/ToastContext';
 import { UIProvider } from './context/UIContext';
 import { GlobalOrderNotifier } from './components/GlobalOrderNotifier';
@@ -13,12 +14,14 @@ export default function App() {
     <UIProvider>
       <ToastProvider>
         <AuthProvider>
-          <GlobalOrderNotifier />
-          <SessionTimeout />
-          <Router>
-            <WhatsAppFloatingButton />
-            <AppRouter />
-          </Router>
+          <OrdersStreamProvider>
+            <GlobalOrderNotifier />
+            <SessionTimeout />
+            <Router>
+              <WhatsAppFloatingButton />
+              <AppRouter />
+            </Router>
+          </OrdersStreamProvider>
         </AuthProvider>
       </ToastProvider>
     </UIProvider>

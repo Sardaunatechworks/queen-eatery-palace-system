@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useAuth } from "../../context/AuthContext";
-import { useSSE } from "../../hooks/useSSE";
+import { useOrdersStream } from "../../context/OrdersStreamContext";
 import {
   ShoppingCart,
   Plus,
@@ -290,26 +290,13 @@ export const CashierTerminal: React.FC = () => {
     } catch {}
   }, []);
 
-  const handleCashierSSE = useCallback(
-    (orders: any[]) => {
-      processIncomingOrders(orders);
-      fetchMenu();
-    },
-    [processIncomingOrders]
-  );
+  const { activeOrders: streamOrders, lastUpdatedAt: streamUpdatedAt } = useOrdersStream();
 
-  const handleFallbackPoll = useCallback(() => {
-    fetchIncomingOrders();
-    fetchMenu();
-  }, []);
-
-  useSSE({
-    endpoint: "/sse/orders",
-    eventName: "orders_update",
-    onMessage: handleCashierSSE,
-    fallbackPoll: handleFallbackPoll,
-    fallbackIntervalMs: 8000,
-  });
+  // Consume shared OrdersStreamContext without refetching the full menu on every order event
+  useEffect(() => {
+    if (streamUpdatedAt === 0) return;
+    processIncomingOrders(streamOrders);
+  }, [streamOrders, streamUpdatedAt, processIncomingOrders]);
 
   const filteredMenu = useMemo(() => {
     return menu.filter((item) => {

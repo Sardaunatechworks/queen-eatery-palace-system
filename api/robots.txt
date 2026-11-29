@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /api/
+Disallow: /v2/
+Disallow: /private/
+Allow: /uploads/

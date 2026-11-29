@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { apiClient } from "../services/apiClient";
 import { useAuth } from "../context/AuthContext";
+import { useOrdersStream } from "../context/OrdersStreamContext";
 import { useUI } from "../context/UIContext";
-import { useSSE } from "../hooks/useSSE";
 import { OrderAcceptanceModal } from "./OrderAcceptanceModal";
 import { Order } from "../pages/admin/OrdersView";
 
@@ -159,14 +159,12 @@ export const GlobalOrderNotifier: React.FC = () => {
     }
   }, [processOrders, isCashierOrAdmin, isKitchen]);
 
-  useSSE({
-    endpoint: "/sse/orders",
-    eventName: "orders_update",
-    onMessage: handleOrdersSSE,
-    fallbackPoll: fetchPendingOrders,
-    fallbackIntervalMs: 10000,
-    enabled: !!profile && (isCashierOrAdmin || isKitchen)
-  });
+  const { activeOrders, lastUpdatedAt, refreshActiveOrders } = useOrdersStream();
+
+  useEffect(() => {
+    if (!profile || !(isCashierOrAdmin || isKitchen) || lastUpdatedAt === 0) return;
+    handleOrdersSSE(activeOrders);
+  }, [activeOrders, lastUpdatedAt, profile, isCashierOrAdmin, isKitchen, handleOrdersSSE]);
 
   const handleConfirmOrder = async (id: number | string, newStatus: string) => {
     setGlobalLoading(true);

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
 import { formatNaira } from "../../utils/format";
 import { useUI } from "../../context/UIContext";
-import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
+import { usePolledResource } from "../../lib/pollingManager";
 import { Receipt, Truck, ShoppingBag, Utensils, CheckCircle2, XCircle, CreditCard, Banknote, Printer, Edit } from "lucide-react";
 import { OrderAcceptanceModal } from "../../components/OrderAcceptanceModal";
 import { ReceiptModal } from "../../components/ReceiptModal";
@@ -53,7 +53,7 @@ export const OrdersView: React.FC = () => {
     fetchOrders();
   }, []);
 
-  useVisibilityPolling(fetchOrders, 12000);
+  usePolledResource("admin_orders_list", fetchOrders);
 
   const handleDeleteOrder = async (id: number | string, orderId?: string) => {
     const displayId = orderId || String(id).slice(0, 8);

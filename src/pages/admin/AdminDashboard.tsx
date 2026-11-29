@@ -1,7 +1,7 @@
 import React from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { DashboardLayout } from "../../layouts/DashboardLayout";
-import { Users, User, UtensilsCrossed, Receipt, BarChart3, LayoutDashboard, FileText, ShieldAlert, Calendar, QrCode, Boxes } from "lucide-react";
+import { Users, User, UtensilsCrossed, Receipt, BarChart3, LayoutDashboard, FileText, ShieldAlert, Calendar, QrCode, Boxes, Activity } from "lucide-react";
 import { useAuth, UserPermissions } from "../../context/AuthContext";
 import { ErrorBoundary } from "../../components/ui";
 
@@ -15,6 +15,7 @@ const OrdersView = React.lazy(() => import("./OrdersView").then(m => ({ default:
 const Reports = React.lazy(() => import("./Reports").then(m => ({ default: m.Reports })));
 const CMSManagement = React.lazy(() => import("./CMSManagement").then(m => ({ default: m.CMSManagement })));
 const EventHallManagement = React.lazy(() => import("./EventHallManagement").then(m => ({ default: m.EventHallManagement })));
+const SystemHealthAndSync = React.lazy(() => import("./SystemHealthAndSync").then(m => ({ default: m.SystemHealthAndSync })));
 const ProfileSettings = React.lazy(() => import("../shared/ProfileSettings").then(m => ({ default: m.ProfileSettings })));
 
 const LoadingFallback = () => (
@@ -26,6 +27,9 @@ const LoadingFallback = () => (
 
 const hasPermission = (profile: any, permissionKey: string | number) => {
   if (!profile) return false;
+  if (permissionKey === "__adminOnly") {
+    return profile.role === "super_admin" || profile.role === "admin";
+  }
   if (profile.role === "super_admin" || profile.role === "admin") return true;
   if (!profile.permissions) return false;
 
@@ -96,6 +100,7 @@ const adminNavigation = [
   { name: "Reports", path: "/admin/reports", icon: BarChart3, permission: "manageReports" as keyof UserPermissions },
   { name: "CMS Management", path: "/admin/cms", icon: FileText, permission: "manageCMS" as keyof UserPermissions },
   { name: "Event Hall", path: "/admin/event-hall", icon: Calendar, permission: "manageCMS" as keyof UserPermissions },
+  { name: "System & Bandwidth", path: "/admin/system-health", icon: Activity, permission: "__adminOnly" as keyof UserPermissions },
   { name: "Profile", path: "/admin/profile", icon: User, permission: "viewDashboard" as keyof UserPermissions },
 ];
 
@@ -146,6 +151,7 @@ export const AdminDashboard: React.FC = () => {
             <Route path="/reports" element={<PermissionRoute permissionKey="manageReports"><Reports /></PermissionRoute>} />
             <Route path="/cms" element={<PermissionRoute permissionKey="manageCMS"><CMSManagement /></PermissionRoute>} />
             <Route path="/event-hall" element={<PermissionRoute permissionKey="manageCMS"><EventHallManagement /></PermissionRoute>} />
+            <Route path="/system-health" element={<PermissionRoute permissionKey="__adminOnly"><SystemHealthAndSync /></PermissionRoute>} />
             <Route path="/profile" element={<ProfileSettings />} />
           </Routes>
         </React.Suspense>

@@ -5,7 +5,7 @@ import { format, isToday } from "date-fns";
 import { Search, Filter, Receipt, Clock, CheckCircle, XCircle, Timer, AlertCircle, TrendingUp, ShoppingBag, CreditCard, Box, Printer } from "lucide-react";
 import { formatNaira } from "../../utils/format";
 import { useUI } from "../../context/UIContext";
-import { useVisibilityPolling } from "../../hooks/useVisibilityPolling";
+import { usePolledResource } from "../../lib/pollingManager";
 import { cn } from "../../utils/cn";
 import { ReceiptModal } from "../../components/ReceiptModal";
 
@@ -54,7 +54,7 @@ export const CashierTransactions: React.FC = () => {
     fetchOrders();
   }, []);
 
-  useVisibilityPolling(fetchOrders, 10000);
+  usePolledResource("cashier_transactions", fetchOrders);
 
   const eodReport = useMemo(() => {
     const todayOrders = orders.filter(o => o.createdAt?.toDate && isToday(o.createdAt.toDate()));

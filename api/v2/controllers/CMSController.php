@@ -24,7 +24,7 @@ class CMSController
     public function index(): void
     {
         $content = CMSService::getLandingPageContent();
-        Response::success($content);
+        Response::publicCached($content, 'Success', 120, 600);
     }
 
     /**

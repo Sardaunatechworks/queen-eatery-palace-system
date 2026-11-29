@@ -1,0 +1,26 @@
+[Unit]
+Description=Queen's Palace Local-to-Cloud Synchronisation Worker
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/queens-palace/api/v2
+Environment="NODE_ROLE=local"
+EnvironmentFile=/etc/queens-palace/local-sync.env
+ExecStart=/usr/bin/php /var/www/queens-palace/api/v2/cli/sync_worker.php
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=qep-sync-worker
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

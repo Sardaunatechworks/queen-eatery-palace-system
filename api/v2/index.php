@@ -60,6 +60,8 @@ require_once __DIR__ . '/services/EventHallService.php';
 require_once __DIR__ . '/services/PricingService.php';
 require_once __DIR__ . '/services/TableService.php';
 require_once __DIR__ . '/services/GuestOrderService.php';
+require_once __DIR__ . '/services/RequestMetricsService.php';
+require_once __DIR__ . '/services/SyncService.php';
 
 // Repositories
 require_once __DIR__ . '/repositories/UserRepository.php';
@@ -219,6 +221,7 @@ require_once __DIR__ . '/routes/dashboard.php';
 require_once __DIR__ . '/routes/settings.php';
 require_once __DIR__ . '/routes/tables.php';
 require_once __DIR__ . '/routes/qr.php';
+require_once __DIR__ . '/routes/sync.php';
 
 // Health check
 route('GET', '/', function () {

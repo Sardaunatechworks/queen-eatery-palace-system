@@ -25,7 +25,7 @@ class CategoryController
     public function index(): void
     {
         $categories = CategoryRepository::findAll();
-        Response::success($categories);
+        Response::publicCached($categories, 'Success', 120, 600);
     }
 
     /**

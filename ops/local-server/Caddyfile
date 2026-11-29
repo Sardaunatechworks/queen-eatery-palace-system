@@ -1,0 +1,45 @@
+# Queen's Palace Local LAN Caddy Configuration
+#
+# 1. Serves the built React SPA (`dist/`) and `/api/v2/*` on the same LAN origin
+#    (`pos.queenspalace.lan` and static LAN IP) with internal TLS so PWA / HTTPS features work.
+# 2. Enforces Guest Wi-Fi isolation: requests originating from the Guest subnet
+#    (`192.168.20.0/24`) can ONLY access `/q/*` (QR menu/tracking), `/assets/*`,
+#    `/uploads/*`, and `/api/v2/qr/*` — blocking `/admin`, `/cashier`, `/kitchen`, and `/api/v2/auth`.
+
+pos.queenspalace.lan, http://pos.queenspalace.lan, http://192.168.10.10, https://192.168.10.10 {
+	tls internal
+
+	# Block Guest Wi-Fi subnet from accessing Staff/Admin UI or non-QR API routes
+	@guestBlocked {
+		remote_ip 192.168.20.0/24
+		not path /q/* /assets/* /uploads/* /queen-logo.png /manifest.webmanifest /sw.js /api/v2/qr/* /api/v2/health
+	}
+	respond @guestBlocked "Forbidden on Guest Wi-Fi" 403
+
+	# Block sensitive backend files
+	@sensitive path /private/* *.env *.sql *.log *.bak
+	respond @sensitive 403
+
+	# Serve uploaded media with 30-day cache
+	handle_path /uploads/* {
+		root * /srv/www/api/uploads
+		header Cache-Control "public, max-age=2592000, immutable"
+		file_server
+	}
+
+	# Route V2 API requests to PHP-FPM front controller
+	handle /api/v2* {
+		root * /srv/www/api/v2
+		php_fastcgi php-api:9000 {
+			try_files {path} /index.php?{query}
+		}
+	}
+
+	# Serve built React SPA with SPA fallback
+	handle {
+		root * /srv/www/frontend
+		encode gzip
+		try_files {path} /index.html
+		file_server
+	}
+}

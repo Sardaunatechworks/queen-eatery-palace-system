@@ -60,7 +60,7 @@ export const NotificationBell: React.FC = () => {
     eventName: "notifications_update",
     onMessage: handleNotificationsSSE,
     fallbackPoll: fetchNotifications,
-    fallbackIntervalMs: 15000,
+    fallbackIntervalMs: 30000,
     enabled: !!profile
   });
 

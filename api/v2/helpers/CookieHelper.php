@@ -16,17 +16,24 @@ class CookieHelper
     public const CSRF_COOKIE = 'qep_csrf_token';
 
     /**
-     * Determine the cookie domain for cross-subdomain sharing.
-     * In production, sets '.queenspalaceeatery.com' so cookies work across
-     * queenspalaceeatery.com and api.queenspalaceeatery.com.
+     * Determine the cookie domain for cross-subdomain sharing on Cloud,
+     * while returning '' on Local LAN hosts/IPs so browsers accept LAN cookies.
      */
     private static function getCookieDomain(): string
     {
-        $appEnv = getenv('APP_ENV') ?: 'production';
-        if ($appEnv === 'production') {
+        $nodeRole = strtolower((string) (getenv('NODE_ROLE') ?: 'cloud'));
+        if ($nodeRole === 'local') {
+            return '';
+        }
+
+        $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        $hostWithoutPort = (string) strtok($host, ':');
+
+        if ($hostWithoutPort !== '' && str_ends_with($hostWithoutPort, 'queenspalaceeatery.com')) {
             return '.queenspalaceeatery.com';
         }
-        return ''; // localhost doesn't need a domain
+
+        return '';
     }
 
     /**

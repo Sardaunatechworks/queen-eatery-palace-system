@@ -234,13 +234,20 @@ class GuestOrderService
 
             // 8. Insert Order Record
             // QR Orders start as 'submitted' (pending review by cashier)
+            SyncService::ensureSyncSchema($db);
+            $orderUuid = SyncService::uuidV4();
+            $isLocalOffline = SyncService::isLocalNode();
+            $syncState = $isLocalOffline ? 'pending_sync' : 'synced';
+
             $orderStmt = $db->prepare("
                 INSERT INTO orders (
+                    order_uuid, origin_node_id, sync_state,
                     order_number, customer_id, cashier_id, customer_name, guest_name,
                     guest_access_token, idempotency_token, source, table_id, table_number,
                     order_type, subtotal, packaging_quantity, packaging_unit_price, packaging_fee,
                     total, payment_status, payment_method, payment_timing, order_status, notes
                 ) VALUES (
+                    :order_uuid, :origin_node_id, :sync_state,
                     :order_number, NULL, NULL, :customer_name, :guest_name,
                     :guest_access_token, :idempotency_token, 'qr_guest', :table_id, :table_number,
                     'walk_in', :subtotal, 0, 0.00, 0.00,
@@ -249,6 +256,9 @@ class GuestOrderService
             ");
 
             $orderStmt->execute([
+                'order_uuid'         => $orderUuid,
+                'origin_node_id'     => SyncService::getNodeId(),
+                'sync_state'         => $syncState,
                 'order_number'       => $orderNumber,
                 'customer_name'      => $guestName,
                 'guest_name'         => $guestName,
@@ -271,6 +281,37 @@ class GuestOrderService
 
             // 11. Mark table as occupied
             $db->prepare("UPDATE restaurant_tables SET current_state = 'occupied', updated_at = NOW() WHERE id = :id")->execute(['id' => $table['id']]);
+
+            // 11b. Enqueue QR dine-in order to transactional outbox when operating on Local LAN server
+            if ($isLocalOffline) {
+                SyncService::enqueueOutboxEvent(
+                    $db,
+                    'order',
+                    $orderUuid,
+                    'order.created',
+                    [
+                        'order_uuid'         => $orderUuid,
+                        'order_number'       => $orderNumber,
+                        'customer_name'      => $guestName,
+                        'guest_name'         => $guestName,
+                        'guest_access_token' => $guestAccessToken,
+                        'idempotency_token'  => $idempotencyToken,
+                        'source'             => 'qr_guest',
+                        'table_id'           => (int) $table['id'],
+                        'table_number'       => $table['table_number'],
+                        'order_type'         => 'walk_in',
+                        'subtotal'           => $pricing['subtotal'],
+                        'total'              => $pricing['grand_total'],
+                        'payment_status'     => 'pending',
+                        'payment_method'     => 'cash',
+                        'order_status'       => 'submitted',
+                        'notes'              => $orderNotes,
+                        'created_at'         => gmdate('Y-m-d H:i:s'),
+                        'items'              => $itemsToProcess,
+                    ],
+                    $idempotencyToken ? "qr_order:{$idempotencyToken}" : "qr_order:{$orderUuid}"
+                );
+            }
 
             $db->commit();
 

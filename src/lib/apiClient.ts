@@ -10,8 +10,10 @@
  */
 
 import type { ApiResponse, PaginatedResponse } from '../types';
+import { connectivityManager, generateUuidV4 } from './connectivityManager';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://api.queenspalaceeatery.com';
+const DEFAULT_TIMEOUT_MS = 15000;
+const UPLOAD_TIMEOUT_MS = 35000;
 
 // Active refresh coordination
 let isRefreshing = false;
@@ -127,8 +129,9 @@ async function refreshAccessToken(): Promise<boolean> {
   }
   refreshAttempts++;
 
+  const activeBase = connectivityManager.getActiveApiBaseUrl();
   try {
-    const response = await fetch(`${API_BASE_URL}/api/v2/auth/refresh`, {
+    const response = await fetch(`${activeBase}/api/v2/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -163,9 +166,11 @@ async function request<T = any>(
   options: RequestInit = {}
 ): Promise<T> {
   const isGet = !options.method || options.method.toUpperCase() === 'GET';
-  const cacheKey = `${options.method || 'GET'}:${endpoint}`;
+  // Pin the active origin at transaction start so a mid-flight failover never splits or duplicates a request
+  const pinnedBaseUrl = connectivityManager.getActiveApiBaseUrl();
+  const cacheKey = `${pinnedBaseUrl}:${options.method || 'GET'}:${endpoint}`;
 
-  // Serve from micro-cache if fresh
+  // Serve from micro-cache if fresh (GET only; transactional POST/PUT/PATCH/DELETE are never deduplicated)
   if (isGet) {
     const cached = getCache.get(cacheKey);
     const ttl = getTtlForEndpoint(endpoint);
@@ -181,25 +186,36 @@ async function request<T = any>(
     clearApiCache();
   }
 
-  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}/api/v2${endpoint}`;
+  const url = endpoint.startsWith('http') ? endpoint : `${pinnedBaseUrl}/api/v2${endpoint}`;
 
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
-  // Enforce CSRF protection headers for all requests
+  // Enforce CSRF protection & device / idempotency headers
   headers.set('X-Requested-With', 'XMLHttpRequest');
+  headers.set('X-Device-Id', connectivityManager.getDeviceId());
+  if (!isGet && !headers.has('X-Idempotency-Key')) {
+    headers.set('X-Idempotency-Key', generateUuidV4());
+  }
+
   const csrfToken = getCsrfToken();
   if (csrfToken) {
     headers.set('X-CSRF-Token', csrfToken);
   }
+
+  // Configurable request timeout via AbortController
+  const timeoutMs = options.body instanceof FormData ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  const abortController = new AbortController();
+  const timeoutId = !options.signal ? setTimeout(() => abortController.abort(), timeoutMs) : null;
 
   // Ensure cookies are always transmitted
   const config: RequestInit = {
     ...options,
     credentials: 'include',
     headers,
+    signal: options.signal || abortController.signal,
   };
 
   const fetchPromise = (async (): Promise<T> => {
@@ -279,9 +295,15 @@ async function request<T = any>(
       }
 
       return data as T;
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.name === 'TypeError' || error?.name === 'AbortError') {
+        connectivityManager.reportNetworkFailure();
+      }
       throw error;
     } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
       if (isGet) {
         inFlightRequests.delete(cacheKey);
       }
