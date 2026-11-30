@@ -154,7 +154,6 @@ class SSEController
 
         header('Content-Type: text/event-stream; charset=utf-8');
         header('Cache-Control: no-cache, no-transform, no-store');
-        header('Connection: close');
         header('X-Accel-Buffering: no');
 
         ob_implicit_flush(true);

@@ -266,82 +266,7 @@ class SyncController
             SELECT COUNT(*) FROM transactions WHERE verification_state IN ('local_recorded', 'pending_provider_verify')
         ")->fetchColumn();
 
-        // 6. Bandwidth settings & current calendar month metrics
-        $bwSettings = $db->query('SELECT * FROM bandwidth_settings WHERE id = 1')->fetch() ?: [
-            'plan_allocation_gb'     => 60.0,
-            'target_budget_gb'       => 30.0,
-            'manual_hosting_used_gb' => null,
-            'manual_updated_at'      => null,
-            'billing_cycle_day'      => 1,
-            'notes'                  => null,
-        ];
-
-        $monthTotals = $db->query("
-            SELECT COALESCE(SUM(request_count), 0) AS total_requests,
-                   COALESCE(SUM(bytes_out), 0) AS total_bytes,
-                   COALESCE(SUM(error_count), 0) AS total_errors
-            FROM request_metrics_daily
-            WHERE metric_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
-        ")->fetch();
-
-        $dailyTrend = $db->query("
-            SELECT metric_date,
-                   SUM(request_count) AS requests,
-                   SUM(bytes_out) AS bytes_out,
-                   SUM(error_count) AS errors
-            FROM request_metrics_daily
-            WHERE metric_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
-            GROUP BY metric_date
-            ORDER BY metric_date ASC
-        ")->fetchAll();
-
-        $topEndpointsByBytes = $db->query("
-            SELECT endpoint_key, http_method, module_category,
-                   SUM(request_count) AS requests,
-                   SUM(bytes_out) AS bytes_out,
-                   ROUND(SUM(total_duration_ms) / GREATEST(SUM(request_count), 1), 1) AS avg_ms,
-                   MAX(max_duration_ms) AS max_ms,
-                   SUM(error_count) AS errors
-            FROM request_metrics_daily
-            WHERE metric_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
-            GROUP BY endpoint_key, http_method, module_category
-            ORDER BY bytes_out DESC
-            LIMIT 20
-        ")->fetchAll();
-
-        $byModule = $db->query("
-            SELECT module_category,
-                   SUM(request_count) AS requests,
-                   SUM(bytes_out) AS bytes_out,
-                   SUM(error_count) AS errors
-            FROM request_metrics_daily
-            WHERE metric_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
-            GROUP BY module_category
-            ORDER BY bytes_out DESC
-        ")->fetchAll();
-
-        $planGb = (float) ($bwSettings['plan_allocation_gb'] ?? 60.0);
-        $targetGb = (float) ($bwSettings['target_budget_gb'] ?? 30.0);
-        $manualGb = $bwSettings['manual_hosting_used_gb'] !== null ? (float) $bwSettings['manual_hosting_used_gb'] : null;
-        $appMeasuredBytes = (int) ($monthTotals['total_bytes'] ?? 0);
-        $appMeasuredGb = round($appMeasuredBytes / 1073741824, 4);
-
-        $dayOfMonth = max(1, (int) date('j'));
-        $daysInMonth = (int) date('t');
-        $effectiveUsedGb = $manualGb ?? $appMeasuredGb;
-        $projectedMonthEndGb = round(($effectiveUsedGb / $dayOfMonth) * $daysInMonth, 2);
-
-        $pctOfTarget = $targetGb > 0 ? round(($effectiveUsedGb / $targetGb) * 100, 1) : 0.0;
-        $pctOfPlan = $planGb > 0 ? round(($effectiveUsedGb / $planGb) * 100, 1) : 0.0;
-
-        $alertLevel = match (true) {
-            $pctOfPlan >= 95 || $pctOfTarget >= 100 => 'critical',
-            $pctOfPlan >= 85 || $pctOfTarget >= 85  => 'high',
-            $pctOfPlan >= 70 || $pctOfTarget >= 70  => 'warning',
-            default                                  => 'normal',
-        };
-
-        Response::success([
+        $responsePayload = [
             'node' => [
                 'role'                 => SyncService::getNodeRole(),
                 'node_id'              => SyncService::getNodeId(),
@@ -356,33 +281,43 @@ class SyncController
                 'pending_confirm_remote_orders' => $pendingConfirmOrders,
                 'unverified_transactions'       => $unverifiedTxCount,
             ],
-            'bandwidth' => [
-                'settings' => [
-                    'plan_allocation_gb'     => $planGb,
-                    'target_budget_gb'       => $targetGb,
-                    'manual_hosting_used_gb' => $manualGb,
-                    'manual_updated_at'      => $bwSettings['manual_updated_at'] ?? null,
-                    'notes'                  => $bwSettings['notes'] ?? null,
-                ],
-                'summary' => [
-                    'app_measured_bytes'     => $appMeasuredBytes,
-                    'app_measured_gb'        => $appMeasuredGb,
-                    'hosting_reported_gb'    => $manualGb,
-                    'effective_used_gb'      => $effectiveUsedGb,
-                    'remaining_target_gb'    => round(max(0, $targetGb - $effectiveUsedGb), 2),
-                    'remaining_plan_gb'      => round(max(0, $planGb - $effectiveUsedGb), 2),
-                    'pct_of_target_30gb'     => $pctOfTarget,
-                    'pct_of_plan_60gb'       => $pctOfPlan,
-                    'projected_month_end_gb' => $projectedMonthEndGb,
-                    'alert_level'            => $alertLevel,
-                    'month_requests'         => (int) ($monthTotals['total_requests'] ?? 0),
-                    'month_errors'           => (int) ($monthTotals['total_errors'] ?? 0),
-                ],
-                'daily_trend'     => $dailyTrend,
-                'top_endpoints'   => $topEndpointsByBytes,
-                'module_breakdown'=> $byModule,
-            ],
-        ], 'Resilience and bandwidth overview retrieved');
+        ];
+
+        // Only query request_metrics_daily aggregates when explicitly requested via CLI/API parameter
+        if (!empty($_GET['include_bandwidth'])) {
+            RequestMetricsService::ensureSchema($db);
+            $bwSettings = $db->query('SELECT * FROM bandwidth_settings WHERE id = 1')->fetch() ?: [
+                'plan_allocation_gb'     => 60.0,
+                'target_budget_gb'       => 30.0,
+                'manual_hosting_used_gb' => null,
+                'manual_updated_at'      => null,
+                'billing_cycle_day'      => 1,
+                'notes'                  => null,
+            ];
+
+            $monthTotals = $db->query("
+                SELECT COALESCE(SUM(request_count), 0) AS total_requests,
+                       COALESCE(SUM(bytes_out), 0) AS total_bytes,
+                       COALESCE(SUM(error_count), 0) AS total_errors
+                FROM request_metrics_daily
+                WHERE metric_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+            ")->fetch();
+
+            $planGb = (float) ($bwSettings['plan_allocation_gb'] ?? 60.0);
+            $targetGb = (float) ($bwSettings['target_budget_gb'] ?? 30.0);
+            $manualGb = $bwSettings['manual_hosting_used_gb'] !== null ? (float) $bwSettings['manual_hosting_used_gb'] : null;
+            $appMeasuredBytes = (int) ($monthTotals['total_bytes'] ?? 0);
+            $appMeasuredGb = round($appMeasuredBytes / 1073741824, 4);
+
+            $responsePayload['bandwidth'] = [
+                'plan_allocation_gb'  => $planGb,
+                'target_budget_gb'    => $targetGb,
+                'app_measured_gb'     => $appMeasuredGb,
+                'hosting_reported_gb' => $manualGb,
+            ];
+        }
+
+        Response::success($responsePayload, 'Sync continuity overview retrieved');
     }
 
     /**

@@ -696,6 +696,11 @@ class SyncService
         }
         self::$schemaEnsured = true;
 
+        $markerFile = sys_get_temp_dir() . '/qep_sync_schema_v2_' . md5((string) getenv('DB_NAME')) . '.ok';
+        if (PHP_SAPI !== 'cli' && @file_exists($markerFile)) {
+            return;
+        }
+
         $db->exec("
             CREATE TABLE IF NOT EXISTS `sync_outbox` (
                 `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -789,6 +794,10 @@ class SyncService
         self::addColumnIfMissing($db, 'transactions', 'verification_state', "VARCHAR(40) NOT NULL DEFAULT 'verified'");
         self::addColumnIfMissing($db, 'stock_movements', 'movement_uuid', 'CHAR(36) DEFAULT NULL');
         self::addColumnIfMissing($db, 'stock_movements', 'origin_node_id', "VARCHAR(50) NOT NULL DEFAULT 'cloud'");
+
+        if (PHP_SAPI !== 'cli') {
+            @file_put_contents($markerFile, (string) time());
+        }
     }
 
     private static function addColumnIfMissing(PDO $db, string $table, string $column, string $definition): void

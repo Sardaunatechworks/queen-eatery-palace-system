@@ -203,9 +203,9 @@ export const AdminOverview: React.FC = () => {
             </Link>
           </div>
 
-          <div className="h-[220px]">
+          <div className="w-full min-w-0 h-[220px]">
             {salesData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={220} minWidth={0}>
                 <AreaChart data={salesData} margin={{ top: 5, right: 10, left: -15, bottom: 0 }}>
                   <defs>
                     <linearGradient id="salesGradient" x1="0" y1="0" x2="0" y2="1">

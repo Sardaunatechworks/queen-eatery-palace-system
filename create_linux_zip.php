@@ -7,7 +7,7 @@ if (file_exists($zipFile)) {
 $apiDir = __DIR__ . '/api';
 $items = [
     'config', 'controllers', 'helpers', 'middleware', 'migrations',
-    'private', 'services', 'uploads', 'v2', 'index.php', 'extract.php', '.htaccess', '.env', 'production_database_dump.sql'
+    'private', 'services', 'uploads', 'v2', 'index.php', 'extract.php', '.htaccess', 'robots.txt', '.env', 'production_database_dump.sql'
 ];
 
 if (class_exists('ZipArchive')) {

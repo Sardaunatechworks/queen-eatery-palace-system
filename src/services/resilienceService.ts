@@ -1,5 +1,5 @@
 /**
- * Frontend Service for Admin Resilience, Synchronisation & Bandwidth Monitoring
+ * Frontend Service for Admin Offline Synchronisation & LAN Continuity Monitoring
  */
 
 import { apiClient } from '../lib/apiClient';
@@ -62,68 +62,19 @@ export interface ResilienceOverviewData {
     pending_confirm_remote_orders: number;
     unverified_transactions: number;
   };
-  bandwidth: {
-    settings: {
-      plan_allocation_gb: number;
-      target_budget_gb: number;
-      manual_hosting_used_gb: number | null;
-      manual_updated_at: string | null;
-      notes: string | null;
-    };
-    summary: {
-      app_measured_bytes: number;
-      app_measured_gb: number;
-      hosting_reported_gb: number | null;
-      effective_used_gb: number;
-      remaining_target_gb: number;
-      remaining_plan_gb: number;
-      pct_of_target_30gb: number;
-      pct_of_plan_60gb: number;
-      projected_month_end_gb: number;
-      alert_level: 'normal' | 'warning' | 'high' | 'critical';
-      month_requests: number;
-      month_errors: number;
-    };
-    daily_trend: Array<{
-      metric_date: string;
-      requests: number;
-      bytes_out: number;
-      errors: number;
-    }>;
-    top_endpoints: Array<{
-      endpoint_key: string;
-      http_method: string;
-      module_category: string;
-      requests: number;
-      bytes_out: number;
-      avg_ms: number;
-      max_ms: number;
-      errors: number;
-    }>;
-    module_breakdown: Array<{
-      module_category: string;
-      requests: number;
-      bytes_out: number;
-      errors: number;
-    }>;
-  };
 }
 
 export async function getResilienceOverview(): Promise<ApiResponse<ResilienceOverviewData>> {
   return apiClient.get<ApiResponse<ResilienceOverviewData>>('/admin/resilience/overview');
 }
 
-export async function updateBandwidthSettings(payload: {
-  plan_allocation_gb: number;
-  target_budget_gb: number;
-  manual_hosting_used_gb?: number | null;
-  notes?: string;
-}): Promise<ApiResponse<null>> {
-  return apiClient.put<ApiResponse<null>>('/admin/bandwidth/settings', payload);
-}
-
-export async function retryFailedSyncEvents(eventId?: string): Promise<ApiResponse<{ requeued_count: number }>> {
-  return apiClient.post<ApiResponse<{ requeued_count: number }>>('/admin/sync/retry', eventId ? { event_id: eventId } : {});
+export async function retryFailedSyncEvents(
+  eventId?: string
+): Promise<ApiResponse<{ requeued_count: number }>> {
+  return apiClient.post<ApiResponse<{ requeued_count: number }>>(
+    '/admin/sync/retry',
+    eventId ? { event_id: eventId } : {}
+  );
 }
 
 export async function resolveSyncConflict(payload: {

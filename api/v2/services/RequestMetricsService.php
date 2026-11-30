@@ -142,6 +142,11 @@ class RequestMetricsService
         }
         self::$schemaEnsured = true;
 
+        $markerFile = sys_get_temp_dir() . '/qep_metrics_schema_v2_' . md5((string) getenv('DB_NAME')) . '.ok';
+        if (PHP_SAPI !== 'cli' && @file_exists($markerFile)) {
+            return;
+        }
+
         $db->exec("
             CREATE TABLE IF NOT EXISTS `request_metrics_daily` (
                 `metric_date` DATE NOT NULL,
@@ -178,5 +183,9 @@ class RequestMetricsService
             INSERT IGNORE INTO `bandwidth_settings` (`id`, `plan_allocation_gb`, `target_budget_gb`, `billing_cycle_day`)
             VALUES (1, 60.00, 30.00, 1)
         ");
+
+        if (PHP_SAPI !== 'cli') {
+            @file_put_contents($markerFile, (string) time());
+        }
     }
 }

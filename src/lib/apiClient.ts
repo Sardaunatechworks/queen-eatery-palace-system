@@ -12,8 +12,8 @@
 import type { ApiResponse, PaginatedResponse } from '../types';
 import { connectivityManager, generateUuidV4 } from './connectivityManager';
 
-const DEFAULT_TIMEOUT_MS = 15000;
-const UPLOAD_TIMEOUT_MS = 35000;
+const DEFAULT_TIMEOUT_MS = 30000;
+const UPLOAD_TIMEOUT_MS = 45000;
 
 // Active refresh coordination
 let isRefreshing = false;
@@ -208,7 +208,12 @@ async function request<T = any>(
   // Configurable request timeout via AbortController
   const timeoutMs = options.body instanceof FormData ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
   const abortController = new AbortController();
-  const timeoutId = !options.signal ? setTimeout(() => abortController.abort(), timeoutMs) : null;
+  const timeoutId = !options.signal
+    ? setTimeout(
+        () => abortController.abort(new DOMException('Request timed out', 'TimeoutError')),
+        timeoutMs
+      )
+    : null;
 
   // Ensure cookies are always transmitted
   const config: RequestInit = {
@@ -222,12 +227,13 @@ async function request<T = any>(
     try {
       const response = await fetch(url, config);
 
-      // Handle 401 with automatic cookie refresh
+      // Handle 401 with automatic cookie refresh (skip refresh on initial /auth/me if no session CSRF cookie exists)
       if (
         response.status === 401 &&
         !endpoint.includes('/auth/login') &&
         !endpoint.includes('/auth/refresh') &&
-        !endpoint.includes('/auth/logout')
+        !endpoint.includes('/auth/logout') &&
+        !(endpoint === '/auth/me' && !getCsrfToken())
       ) {
         if (!isRefreshing) {
           isRefreshing = true;

@@ -100,7 +100,7 @@ const adminNavigation = [
   { name: "Reports", path: "/admin/reports", icon: BarChart3, permission: "manageReports" as keyof UserPermissions },
   { name: "CMS Management", path: "/admin/cms", icon: FileText, permission: "manageCMS" as keyof UserPermissions },
   { name: "Event Hall", path: "/admin/event-hall", icon: Calendar, permission: "manageCMS" as keyof UserPermissions },
-  { name: "System & Bandwidth", path: "/admin/system-health", icon: Activity, permission: "__adminOnly" as keyof UserPermissions },
+  { name: "Offline Sync", path: "/admin/system-health", icon: Activity, permission: "__adminOnly" as keyof UserPermissions },
   { name: "Profile", path: "/admin/profile", icon: User, permission: "viewDashboard" as keyof UserPermissions },
 ];
 

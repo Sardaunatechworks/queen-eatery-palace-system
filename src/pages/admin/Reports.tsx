@@ -406,9 +406,9 @@ export const Reports: React.FC = () => {
                   </Badge>
                 </div>
 
-                <div className="h-[320px] w-full">
+                <div className="h-[320px] w-full min-w-0">
                   {stats.chartData.length > 0 ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height={320} minWidth={0}>
                       <AreaChart
                         data={stats.chartData}
                         margin={{ top: 10, right: 10, left: -15, bottom: 0 }}
@@ -466,9 +466,9 @@ export const Reports: React.FC = () => {
                   <p className="text-xs text-stone-500">POS register vs Online ordering volume</p>
                 </div>
 
-                <div className="h-[200px] flex items-center justify-center relative my-2">
+                <div className="h-[200px] w-full min-w-0 flex items-center justify-center relative my-2">
                   {stats.pieData.length > 0 ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height={200} minWidth={0}>
                       <PieChart>
                         <Pie
                           data={stats.pieData}
@@ -526,9 +526,9 @@ export const Reports: React.FC = () => {
                 <h3 className="text-sm font-semibold text-stone-900 mb-0.5">Sales by Category</h3>
                 <p className="text-xs text-stone-500 mb-5">Revenue volume across culinary departments</p>
 
-                <div className="h-[300px] w-full">
+                <div className="h-[300px] w-full min-w-0">
                   {stats.categoryData.length > 0 ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height={300} minWidth={0}>
                       <BarChart data={stats.categoryData}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0eee9" />
                         <XAxis
