@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { setDynamicMediaOrigin } from '../utils/media';
+import { flushOfflineOrderQueue, getOfflineOrderQueue } from './offlineQueue';
 
 export type ConnectivityState =
   | 'online_synced'
@@ -187,8 +188,18 @@ class ConnectivityManager {
   updateAdminSyncCounts(pendingOutbox: number, openConflicts: number): void {
     const next = {
       ...this.snapshot,
-      pendingOutboxCount: pendingOutbox,
+      pendingOutboxCount: pendingOutbox + getOfflineOrderQueue().length,
       openConflictCount: openConflicts,
+    };
+    next.state = this.computeState(next);
+    this.snapshot = next;
+    this.emit();
+  }
+
+  syncBrowserQueueCount(): void {
+    const next = {
+      ...this.snapshot,
+      pendingOutboxCount: getOfflineOrderQueue().length,
     };
     next.state = this.computeState(next);
     this.snapshot = next;
@@ -209,16 +220,13 @@ class ConnectivityManager {
     try {
       const localUrl = this.snapshot.localConfiguredUrl;
       const [cloudRes, localRes] = await Promise.all([
-        this.checkEndpointHealth(CLOUD_BASE_URL, 5500),
-        localUrl ? this.checkEndpointHealth(localUrl, 3000) : Promise.resolve(null),
+        this.checkEndpointHealth(CLOUD_BASE_URL, 10000),
+        localUrl ? this.checkEndpointHealth(localUrl, 3500) : Promise.resolve(null),
       ]);
 
       const cloudOk = !!cloudRes?.ok;
       const localOk = !!localRes?.ok;
-      const pendingOutbox =
-        typeof localRes?.pendingOutbox === 'number'
-          ? localRes.pendingOutbox
-          : this.snapshot.pendingOutboxCount;
+      let browserQueueCount = getOfflineOrderQueue().length;
 
       let activeOrigin: 'cloud' | 'local' = 'cloud';
       let activeBaseUrl = CLOUD_BASE_URL;
@@ -233,6 +241,18 @@ class ConnectivityManager {
         activeBaseUrl = localUrl;
         setDynamicMediaOrigin(localUrl);
       }
+
+      // Automatically flush browser-queued offline cash orders when any API origin is healthy
+      if ((cloudOk || localOk) && browserQueueCount > 0 && typeof document !== 'undefined') {
+        const match = document.cookie.match(/(?:^|;\s*)qep_csrf_token=([^;]+)/);
+        const csrf = match ? decodeURIComponent(match[1]) : null;
+        const flushed = await flushOfflineOrderQueue(activeBaseUrl, csrf, this.getDeviceId());
+        browserQueueCount = flushed.remaining;
+      }
+
+      const serverPending =
+        typeof localRes?.pendingOutbox === 'number' ? localRes.pendingOutbox : 0;
+      const pendingOutbox = serverPending + browserQueueCount;
 
       const next: ConnectivitySnapshot = {
         ...this.snapshot,

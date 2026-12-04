@@ -11,6 +11,11 @@
 
 import type { ApiResponse, PaginatedResponse } from '../types';
 import { connectivityManager, generateUuidV4 } from './connectivityManager';
+import {
+  enqueueOfflineOrder,
+  loadOfflineGetSnapshot,
+  saveOfflineGetSnapshot,
+} from './offlineQueue';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const UPLOAD_TIMEOUT_MS = 45000;
@@ -290,6 +295,13 @@ async function request<T = any>(
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
+        // On 5xx server outage for safe GET catalog/menu/CMS routes, fall back to last-known offline snapshot
+        if (isGet && response.status >= 500) {
+          const offlineFallback = loadOfflineGetSnapshot<T>(endpoint);
+          if (offlineFallback !== null) {
+            return offlineFallback;
+          }
+        }
         const err: any = new Error(data.message || `Request failed with status ${response.status}`);
         err.status = response.status;
         err.data = data;
@@ -298,12 +310,64 @@ async function request<T = any>(
 
       if (isGet && response.ok) {
         getCache.set(cacheKey, { timestamp: Date.now(), data });
+        saveOfflineGetSnapshot(endpoint, data);
       }
 
       return data as T;
     } catch (error: any) {
-      if (error?.name === 'TypeError' || error?.name === 'AbortError') {
+      const isNetworkOrTimeout =
+        error?.name === 'TypeError' ||
+        error?.name === 'AbortError' ||
+        error?.name === 'TimeoutError';
+
+      if (isNetworkOrTimeout) {
         connectivityManager.reportNetworkFailure();
+
+        // 1. Offline GET fallback: serve last-known cached Menu / CMS / Categories / Profile
+        if (isGet) {
+          const offlineFallback = loadOfflineGetSnapshot<T>(endpoint);
+          if (offlineFallback !== null) {
+            return offlineFallback;
+          }
+        }
+
+        // 2. Offline Cash Order queue fallback (never fake Paystack payments offline)
+        const method = (options.method || 'GET').toUpperCase();
+        if (method === 'POST' && endpoint === '/orders' && typeof options.body === 'string') {
+          try {
+            const parsedBody = JSON.parse(options.body);
+            const payMethod = String(parsedBody?.payment_method || 'cash').toLowerCase();
+            if (payMethod !== 'paystack') {
+              const idemKey = headers.get('X-Idempotency-Key') || generateUuidV4();
+              const queued = enqueueOfflineOrder(endpoint, parsedBody, idemKey);
+              connectivityManager.syncBrowserQueueCount();
+              const items = Array.isArray(parsedBody.items) ? parsedBody.items : [];
+              const approxSub = items.reduce(
+                (s: number, it: any) => s + Number(it.unit_price || 0) * Number(it.quantity || 1),
+                0
+              );
+              return {
+                success: true,
+                offlineQueued: true,
+                message: `Saved offline (${queued.localOrderNumber}) — will sync automatically when connection returns`,
+                data: {
+                  id: queued.localOrderNumber,
+                  order_id: queued.localOrderNumber,
+                  order_number: queued.localOrderNumber,
+                  orderNumber: queued.localOrderNumber,
+                  subtotal: approxSub,
+                  total: approxSub,
+                  total_amount: approxSub,
+                  order_status: 'accepted',
+                  status: 'accepted',
+                  payment_status: payMethod === 'cash' ? 'paid' : 'pending',
+                  payment_method: payMethod,
+                  sync_state: 'pending_sync',
+                },
+              } as unknown as T;
+            }
+          } catch {}
+        }
       }
       throw error;
     } finally {

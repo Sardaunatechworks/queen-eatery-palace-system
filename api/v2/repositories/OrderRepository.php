@@ -52,6 +52,11 @@ class OrderRepository
         }
         self::$schemaChecked = true;
 
+        $markerFile = sys_get_temp_dir() . '/qep_order_schema_v2_' . md5((string) getenv('DB_NAME')) . '.ok';
+        if (PHP_SAPI !== 'cli' && @file_exists($markerFile)) {
+            return;
+        }
+
         try {
             $db = Database::getConnection();
             $colsStmt = $db->query("SHOW COLUMNS FROM orders");
@@ -100,6 +105,10 @@ class OrderRepository
                     WHERE r.name IN ('super_admin', 'admin') AND p.name = 'orders.edit'
                 ");
             } catch (\Throwable $pe) {}
+
+            if (PHP_SAPI !== 'cli') {
+                @file_put_contents($markerFile, (string) time());
+            }
         } catch (\Throwable $e) {
             error_log("OrderRepository ensureOrderSchema: " . $e->getMessage());
         }

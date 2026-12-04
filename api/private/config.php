@@ -86,7 +86,7 @@ return [
         'url'         => getenv('APP_URL') ?: 'https://queenspalaceeatery.com',
         'api_url'     => getenv('API_URL') ?: 'https://api.queenspalaceeatery.com',
         'environment' => getenv('APP_ENV') ?: 'production',
-        'debug'       => (bool)(getenv('APP_DEBUG') ?: false),
+        'debug'       => filter_var($_ENV['APP_DEBUG'] ?? getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOLEAN),
     ],
 
     // File Upload
