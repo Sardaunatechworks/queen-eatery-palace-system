@@ -60,6 +60,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Initialize and restore auth state via HttpOnly cookie session
   const verifySession = useCallback(async () => {
+    // Skip /auth/me probe when no session CSRF cookie is present (avoids guaranteed 401 on public/logged-out views)
+    if (typeof document !== 'undefined' && !/(?:^|;\s*)qep_csrf_token=/.test(document.cookie)) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+
     // Debounce: skip if verified within the last 5 seconds
     const now = Date.now();
     if (now - lastVerifyRef.current < VERIFY_DEBOUNCE_MS) return;
