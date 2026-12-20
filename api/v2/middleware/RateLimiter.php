@@ -51,6 +51,7 @@ class RateLimiter
             str_contains($uri, '/payments/webhook') ||
             str_contains($uri, '/payments/paystack/webhook') ||
             str_contains($uri, '/sync/push') ||
+            str_contains($uri, '/sync/browser-push') ||
             str_contains($uri, '/sync/pull') ||
             str_contains($uri, '/sync/heartbeat')
         ) {

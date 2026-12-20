@@ -1,5 +1,13 @@
 import { apiClient } from '../lib/apiClient';
 import imageCompression from 'browser-image-compression';
+import { qepDb } from '../db/qepDatabase';
+import {
+  saveCatalogSnapshot,
+  getLocalCategories,
+  getLocalMenuItems,
+  recordLocalInventoryMovementAtomic,
+} from '../repositories/localRepository';
+import { syncEngine } from '../sync/syncEngine';
 import type {
   ApiResponse,
   PaginatedResponse,
@@ -13,6 +21,25 @@ import type {
   StockMovement,
   InventorySummaryStats,
 } from '../types';
+
+function isNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const e = err as { name?: string; message?: string; status?: number } | undefined;
+  if (!e) return false;
+  if (e.name === 'AbortError' || e.name === 'TimeoutError' || e.name === 'TypeError') return true;
+  const msg = String(e.message || '').toLowerCase();
+  return msg.includes('failed to fetch') || msg.includes('timed out') || msg.includes('network') || msg.includes('offline');
+}
+
+function getLocalActorFallback(): { id: number; name: string; role: string } {
+  try {
+    const raw = localStorage.getItem('qep_offline_actor_hint');
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return { id: 0, name: 'Local Staff', role: 'admin' };
+}
 
 export interface MenuListParams {
   page?: number;
@@ -50,11 +77,19 @@ export interface InventoryUpdateRequest {
 // ============================================
 
 export const getCategories = async (): Promise<Category[]> => {
-  const response = await apiClient.get<ApiResponse<Category[]>>('/categories');
-  if (response.success && response.data) {
-    return response.data;
+  try {
+    const response = await apiClient.get<ApiResponse<Category[]>>('/categories');
+    if (response.success && response.data) {
+      void saveCatalogSnapshot({ categories: response.data }).catch(() => {});
+      return response.data;
+    }
+    return [];
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return getLocalCategories();
+    }
+    throw err;
   }
-  return [];
 };
 
 export const createCategory = async (data: CreateCategoryData): Promise<Category> => {
@@ -96,25 +131,56 @@ export const getMenuItems = async (params: MenuListParams = {}): Promise<Paginat
   if (params.approval_status) queryParts.push(`approval_status=${encodeURIComponent(params.approval_status)}`);
 
   const queryStr = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
-  const response = await apiClient.get<PaginatedResponse<MenuItem>>(`/menu${queryStr}`);
+  try {
+    const response = await apiClient.get<PaginatedResponse<MenuItem>>(`/menu${queryStr}`);
 
-  if (response.success && response.data) {
-    const pagination = response.pagination || {
-      total: response.data.length,
-      page: params.page || 1,
-      per_page: params.per_page || response.data.length,
-      total_pages: 1,
-    };
+    if (response.success && response.data) {
+      if (!params.search && !params.category_id && (!params.page || params.page === 1)) {
+        void saveCatalogSnapshot({ menuItems: response.data }).catch(() => {});
+      }
+      const pagination = response.pagination || {
+        total: response.data.length,
+        page: params.page || 1,
+        per_page: params.per_page || response.data.length,
+        total_pages: 1,
+      };
+      return {
+        items: response.data,
+        pagination,
+      };
+    }
+
     return {
-      items: response.data,
-      pagination,
+      items: [],
+      pagination: { total: 0, page: 1, per_page: 10, total_pages: 0 },
     };
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      const allLocal = await getLocalMenuItems();
+      const localItems = allLocal.filter((item) => {
+        if (params.category_id && item.category_id !== params.category_id) return false;
+        if (params.status && item.status !== params.status) return false;
+        if (params.search) {
+          const q = params.search.toLowerCase();
+          return (
+            item.name.toLowerCase().includes(q) ||
+            (item.description || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      });
+      return {
+        items: localItems,
+        pagination: {
+          total: localItems.length,
+          page: 1,
+          per_page: localItems.length || 50,
+          total_pages: 1,
+        },
+      };
+    }
+    throw err;
   }
-
-  return {
-    items: [],
-    pagination: { total: 0, page: 1, per_page: 10, total_pages: 0 },
-  };
 };
 
 export const getMenuItem = async (id: number): Promise<MenuItem> => {
@@ -158,11 +224,41 @@ export const approveMenuItem = async (id: number, status: 'approved' | 'rejected
 };
 
 export const updateMenuItemStock = async (id: number, data: StockAdjustmentRequest): Promise<any> => {
-  const response = await apiClient.patch<ApiResponse<any>>(`/menu/${id}/stock`, data);
-  if (response.success) {
-    return response.data;
+  const mappedType =
+    data.movement_type === 'manual_adjust' ? 'adjustment' : data.movement_type;
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const evt = await recordLocalInventoryMovementAtomic(
+      id,
+      mappedType,
+      data.quantity,
+      data.notes || '',
+      getLocalActorFallback()
+    );
+    void syncEngine.syncNow('write').catch(() => {});
+    return { offline: true, eventId: evt.eventId };
   }
-  throw new Error(response.message || 'Failed to update stock');
+
+  try {
+    const response = await apiClient.patch<ApiResponse<any>>(`/menu/${id}/stock`, data);
+    if (response.success) {
+      return response.data;
+    }
+    throw new Error(response.message || 'Failed to update stock');
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      const evt = await recordLocalInventoryMovementAtomic(
+        id,
+        mappedType,
+        data.quantity,
+        data.notes || '',
+        getLocalActorFallback()
+      );
+      void syncEngine.syncNow('write').catch(() => {});
+      return { offline: true, eventId: evt.eventId };
+    }
+    throw err;
+  }
 };
 
 export const uploadMenuImage = async (menuItemId: number, file: File): Promise<string> => {
@@ -202,11 +298,37 @@ export const uploadMenuImage = async (menuItemId: number, file: File): Promise<s
 // ============================================
 
 export const getInventory = async (): Promise<InventoryItem[]> => {
-  const response = await apiClient.get<ApiResponse<InventoryItem[]>>('/inventory');
-  if (response.success && response.data) {
-    return response.data;
+  try {
+    const response = await apiClient.get<ApiResponse<InventoryItem[]>>('/inventory');
+    if (response.success && response.data) {
+      void saveCatalogSnapshot({
+        inventoryItems: response.data.map((i) => ({
+          id: Number(i.id),
+          menu_item_id: Number(i.menu_item_id),
+          item_name: i.item_name,
+          quantity: Number(i.quantity),
+          low_stock_threshold: Number(i.low_stock_threshold),
+        })),
+      }).catch(() => {});
+      return response.data;
+    }
+    return [];
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      const rows = await qepDb.inventoryItems.toArray();
+      return rows.map((r) => ({
+        id: r.id,
+        menu_item_id: r.menu_item_id,
+        item_name: r.item_name || `Item #${r.menu_item_id}`,
+        quantity: r.quantity,
+        low_stock_threshold: r.low_stock_threshold,
+        last_updated_by: null,
+        updated_at: r.updated_at || '',
+        last_updated: r.updated_at || '',
+      }));
+    }
+    throw err;
   }
-  return [];
 };
 
 export const updateInventory = async (menuItemId: number, data: InventoryUpdateRequest): Promise<void> => {

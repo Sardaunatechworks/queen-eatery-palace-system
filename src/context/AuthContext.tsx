@@ -2,6 +2,13 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { apiClient, clearApiCache } from '../lib/apiClient';
 import { pollingManager } from '../lib/pollingManager';
 import { useSSE } from '../hooks/useSSE';
+import { requestPersistentStorage } from '../db/qepDatabase';
+import {
+  clearOfflineStaffSessions,
+  getValidOfflineStaffSession,
+  saveOfflineStaffSnapshot,
+} from '../auth/offlineAuth';
+import { syncEngine } from '../sync/syncEngine';
 import type { UserProfile, ApiResponse, UserRole, UserPermissions } from '../types';
 
 export type { UserProfile, UserRole, UserPermissions };
@@ -41,11 +48,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Authenticate user profile in state (tokens are managed in HttpOnly cookies)
   const login = useCallback((profile: UserProfile) => {
     setUser(profile);
+    void saveOfflineStaffSnapshot(profile);
+    void requestPersistentStorage();
+    syncEngine.start();
+    void syncEngine.syncNow('startup');
   }, []);
 
   const signOut = useCallback(async () => {
     pollingManager.stopAll();
+    syncEngine.stop();
     clearApiCache();
+    await clearOfflineStaffSessions().catch(() => {});
     try {
       await apiClient.post('/auth/logout').catch(() => {});
     } finally {
@@ -58,11 +71,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastVerifyRef = useRef(0);
   const VERIFY_DEBOUNCE_MS = 5000; // Minimum 5s between verify calls
 
-  // Initialize and restore auth state via HttpOnly cookie session
+  // Initialize and restore auth state via HttpOnly cookie session (or bounded offline snapshot if unreachable)
   const verifySession = useCallback(async () => {
-    // Skip /auth/me probe when no session CSRF cookie is present (avoids guaranteed 401 on public/logged-out views)
-    if (typeof document !== 'undefined' && !/(?:^|;\s*)qep_csrf_token=/.test(document.cookie)) {
-      setUser(null);
+    const hasSessionCookie =
+      typeof document !== 'undefined' && /(?:^|;\s*)qep_csrf_token=/.test(document.cookie);
+
+    if (!hasSessionCookie) {
+      // Check if an unexpired offline staff session exists when browser is offline
+      const offlineSession = await getValidOfflineStaffSession().catch(() => null);
+      if (offlineSession && typeof navigator !== 'undefined' && navigator.onLine === false && !offlineSession.pinHash) {
+        setUser({
+          uid: offlineSession.userId,
+          name: offlineSession.name,
+          email: offlineSession.email,
+          phone: '',
+          role: offlineSession.role as UserRole,
+          roleDisplay: offlineSession.roleDisplay,
+          status: offlineSession.status as UserProfile['status'],
+          permissions: offlineSession.permissions,
+        });
+        syncEngine.start();
+      } else {
+        setUser(null);
+      }
       setLoading(false);
       return;
     }
@@ -80,6 +111,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await apiClient.get<ApiResponse<{ profile: UserProfile }>>('/auth/me');
       if (response.success && response.data?.profile) {
         setUser(response.data.profile);
+        void saveOfflineStaffSnapshot(response.data.profile);
+        void requestPersistentStorage();
+        syncEngine.start();
+        void syncEngine.syncNow('startup');
       } else {
         setUser(null);
       }
@@ -89,9 +124,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // apiClient.get('/auth/me') already attempts a single silent refresh on 401.
-      // Only clear user on actual 401 Unauthorized session expiration.
+      // If Cloud is unreachable (network/timeout), keep bounded offline staff session if valid
+      if (!err?.status || err?.status >= 500) {
+        const offlineSession = await getValidOfflineStaffSession().catch(() => null);
+        if (offlineSession) {
+          setUser({
+            uid: offlineSession.userId,
+            name: offlineSession.name,
+            email: offlineSession.email,
+            phone: '',
+            role: offlineSession.role as UserRole,
+            roleDisplay: offlineSession.roleDisplay,
+            status: offlineSession.status as UserProfile['status'],
+            permissions: offlineSession.permissions,
+          });
+          syncEngine.start();
+          return;
+        }
+      }
+
+      // Only clear user on actual 401 Unauthorized session expiration
       if (err?.status === 401) {
+        await clearOfflineStaffSessions().catch(() => {});
         setUser(null);
       }
     } finally {

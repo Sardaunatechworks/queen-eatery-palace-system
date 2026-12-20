@@ -100,6 +100,35 @@ class SyncController
     }
 
     /**
+     * POST /api/v2/sync/browser-push — Authenticated PWA IndexedDB Outbox Sync Endpoint.
+     * Uses the active HttpOnly cookie session + CSRF protection so the Windows 11 browser
+     * can sync offline transactions idempotently without storing shared server secrets.
+     */
+    public function browserPush(): void
+    {
+        AuthMiddleware::verify();
+        RoleMiddleware::requireRole(ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_CASHIER, ROLE_KITCHEN);
+
+        $authUser = $_REQUEST['auth_user'];
+        $input = $_REQUEST['json_input'] ?? [];
+        $events = $input['events'] ?? [];
+
+        if (!is_array($events) || count($events) > 50) {
+            Response::badRequest('`events` must be an array of at most 50 events per batch');
+        }
+
+        $db = Database::getConnection();
+        $originNode = 'pwa-user-' . (int) ($authUser['id'] ?? 0);
+        $results = SyncService::ingestBatchOnCloud($db, $originNode, $events);
+
+        Response::success([
+            'processed_count' => count($results),
+            'results'         => $results,
+            'server_time_utc' => gmdate('c'),
+        ], 'Browser sync batch processed');
+    }
+
+    /**
      * POST /api/v2/sync/push — Ingest bounded batch of outbox events from Local LAN Server.
      */
     public function push(): void

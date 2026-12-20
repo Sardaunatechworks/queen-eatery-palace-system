@@ -12,6 +12,7 @@ route('GET', '/health', fn() => (new SyncController())->health());
 // Mutual-HMAC Local Server <-> Cloud Synchronisation Endpoints
 route('POST', '/sync/heartbeat', fn() => (new SyncController())->heartbeat());
 route('POST', '/sync/push', fn() => (new SyncController())->push());
+route('POST', '/sync/browser-push', fn() => (new SyncController())->browserPush());
 route('GET', '/sync/pull', fn() => (new SyncController())->pull());
 
 // Admin-Only Resilience & Bandwidth Monitoring Endpoints

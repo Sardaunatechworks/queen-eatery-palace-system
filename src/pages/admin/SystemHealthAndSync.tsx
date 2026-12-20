@@ -1,10 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Server,
   RefreshCw,
   Wifi,
   ShieldCheck,
   ArrowUpDown,
+  Download,
+  Upload,
+  HardDrive,
+  CloudUpload,
 } from 'lucide-react';
 import {
   getResilienceOverview,
@@ -16,17 +20,41 @@ import { connectivityManager, useConnectivity } from '../../lib/connectivityMana
 import { usePolledResource } from '../../lib/pollingManager';
 import { useUI } from '../../context/UIContext';
 import { PageHeader, Badge, Button } from '../../components/ui';
+import { qepDb, getStorageQuotaStatus, type StorageQuotaStatus } from '../../db/qepDatabase';
+import { exportLocalBackup, importLocalBackup } from '../../repositories/localRepository';
+import { syncEngine } from '../../sync/syncEngine';
 
 export const SystemHealthAndSync: React.FC = () => {
   const [data, setData] = useState<ResilienceOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'sync' | 'connectivity'>('sync');
   const [retrying, setRetrying] = useState(false);
+  const [localStats, setLocalStats] = useState({ pending: 0, failed: 0, conflicts: 0, orders: 0 });
+  const [quota, setQuota] = useState<StorageQuotaStatus | null>(null);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
 
   const snap = useConnectivity();
   const { showToast } = useUI();
 
+  const loadLocalDiagnostics = useCallback(async () => {
+    try {
+      const [pending, failed, conflicts, orders, quotaInfo] = await Promise.all([
+        qepDb.outbox.where('status').anyOf(['pending', 'in_flight', 'retrying']).count(),
+        qepDb.outbox.where('status').equals('failed').count(),
+        qepDb.conflicts.where('resolutionStatus').equals('open').count(),
+        qepDb.orders.count(),
+        getStorageQuotaStatus(),
+      ]);
+      setLocalStats({ pending, failed, conflicts, orders });
+      setQuota(quotaInfo);
+    } catch {
+      // ignore IndexedDB errors
+    }
+  }, []);
+
   const loadOverview = useCallback(async () => {
+    await loadLocalDiagnostics();
     try {
       const res = await getResilienceOverview();
       if (res.success && res.data) {
@@ -99,6 +127,58 @@ export const SystemHealthAndSync: React.FC = () => {
     );
   }
 
+  const handleSyncNow = async () => {
+    setSyncingNow(true);
+    try {
+      const result = await syncEngine.syncNow('manual');
+      await loadOverview();
+      if (result.lastError) {
+        showToast(`Sync paused: ${result.lastError}`, 'error');
+      } else {
+        showToast(
+          `Sync complete: ${result.pushed} pushed, ${result.conflicts} conflicts`,
+          'success'
+        );
+      }
+    } finally {
+      setSyncingNow(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const json = await exportLocalBackup();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `qep-local-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Local IndexedDB backup downloaded', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Backup export failed', 'error');
+    }
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const summary = await importLocalBackup(text);
+      await loadLocalDiagnostics();
+      showToast(
+        `Restored ${summary.ordersRestored} orders and ${summary.outboxRestored} outbox events`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Invalid backup file', 'error');
+    } finally {
+      if (backupFileRef.current) backupFileRef.current.value = '';
+    }
+  };
+
   const sync = data?.sync;
   const node = data?.node;
 
@@ -106,18 +186,94 @@ export const SystemHealthAndSync: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Offline Sync & LAN Continuity"
-        description="Monitor local LAN continuity nodes, outbox synchronisation queues, and order/inventory reconciliation"
+        description="Monitor local browser IndexedDB outbox, synchronisation queues, storage quota, and order/inventory reconciliation"
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<RefreshCw size={14} />}
-            onClick={() => void loadOverview()}
-          >
-            Refresh Status
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={syncingNow}
+              icon={<CloudUpload size={14} />}
+              onClick={() => void handleSyncNow()}
+            >
+              Sync Now
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              onClick={() => void loadOverview()}
+            >
+              Refresh Status
+            </Button>
+          </div>
         }
       />
+
+      {/* Local Browser IndexedDB Resilience & Backup Card (Always available offline) */}
+      <div className="bg-white rounded-xl border border-stone-200 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center">
+              <HardDrive size={16} />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-stone-900">
+                Local Computer Storage & Outbox (IndexedDB)
+              </h3>
+              <p className="text-xs text-stone-500">
+                {quota
+                  ? `Used ${(quota.usageBytes / 1024 / 1024).toFixed(2)} MB of ${(quota.quotaBytes / 1024 / 1024).toFixed(0)} MB (${quota.percentUsed}%) • Persistent: ${quota.persisted ? 'Yes' : 'Best-effort'}`
+                  : 'Checking browser storage quota…'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Download size={14} />}
+              onClick={() => void handleExportBackup()}
+            >
+              Export Local Backup
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Upload size={14} />}
+              onClick={() => backupFileRef.current?.click()}
+            >
+              Restore Backup
+            </Button>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => void handleImportBackup(e)}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-lg bg-stone-50 border border-stone-200 p-3">
+            <p className="text-[11px] font-medium text-stone-500 uppercase">Pending Outbox</p>
+            <p className="text-lg font-bold text-stone-900 mt-0.5">{localStats.pending}</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-stone-200 p-3">
+            <p className="text-[11px] font-medium text-stone-500 uppercase">Failed Events</p>
+            <p className="text-lg font-bold text-red-700 mt-0.5">{localStats.failed}</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-stone-200 p-3">
+            <p className="text-[11px] font-medium text-stone-500 uppercase">Local Conflicts</p>
+            <p className="text-lg font-bold text-amber-700 mt-0.5">{localStats.conflicts}</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-stone-200 p-3">
+            <p className="text-[11px] font-medium text-stone-500 uppercase">Cached Orders</p>
+            <p className="text-lg font-bold text-stone-900 mt-0.5">{localStats.orders}</p>
+          </div>
+        </div>
+      </div>
 
       {/* Tabs */}
       <div className="flex gap-2 border-b border-stone-200">

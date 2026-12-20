@@ -36,7 +36,7 @@ export interface ConnectivitySnapshot {
 }
 
 const CLOUD_BASE_URL = (
-  (import.meta.env.VITE_API_URL as string) || 'https://api.queenspalaceeatery.com'
+  (import.meta.env?.VITE_API_URL as string | undefined) || 'https://api.queenspalaceeatery.com'
 ).replace(/\/+$/, '');
 
 const LOCAL_URL_STORAGE_KEY = 'qep_local_lan_api_url';

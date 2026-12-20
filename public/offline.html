@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Queen's Palace — Offline Mode</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #FAF9F6;
+        color: #1C1917;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        margin: 0;
+        padding: 1.5rem;
+      }
+      .card {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-radius: 1rem;
+        padding: 2rem;
+        max-width: 420px;
+        text-align: center;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+      }
+      img {
+        width: 64px;
+        height: 64px;
+        object-fit: contain;
+        margin-bottom: 1rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0 0 0.5rem;
+        color: #8B1E1E;
+      }
+      p {
+        font-size: 0.875rem;
+        color: #57534E;
+        line-height: 1.5;
+        margin: 0 0 1.25rem;
+      }
+      button {
+        background: #8B1E1E;
+        color: #FFFFFF;
+        border: none;
+        border-radius: 0.5rem;
+        padding: 0.625rem 1.25rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/queen-logo.png" alt="Queen's Palace" />
+      <h1>Offline Mode Active</h1>
+      <p>
+        This page was not cached before going offline. Return to the main POS or Admin portal to continue working from local IndexedDB storage.
+      </p>
+      <button onclick="window.location.href='/'">Open Queen's Palace App</button>
+    </div>
+  </body>
+</html>

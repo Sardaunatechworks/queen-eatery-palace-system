@@ -6,6 +6,7 @@ import { ToastProvider } from './context/ToastContext';
 import { UIProvider } from './context/UIContext';
 import { GlobalOrderNotifier } from './components/GlobalOrderNotifier';
 import { SessionTimeout } from './components/SessionTimeout';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { AppRouter } from './routes/AppRouter';
 import { WhatsAppFloatingButton } from './components/WhatsAppFloatingButton';
 
@@ -17,6 +18,7 @@ export default function App() {
           <OrdersStreamProvider>
             <GlobalOrderNotifier />
             <SessionTimeout />
+            <PwaUpdateBanner />
             <Router>
               <WhatsAppFloatingButton />
               <AppRouter />

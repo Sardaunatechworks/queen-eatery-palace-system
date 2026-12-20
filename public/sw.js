@@ -1,25 +1,34 @@
 /**
  * Queen's Palace Offline App-Shell Service Worker
  *
- * Strategy:
- * - Navigation (`index.html`): Network-first with cached shell fallback so new Vercel
- *   deployments take effect immediately when online, while Cashier/Kitchen/Admin tabs
- *   still boot/refresh over restaurant LAN during a Starlink internet outage.
- * - Hashed static assets (`/assets/*`, fonts, logo): Cache-first (`qep-shell-v2`).
- * - API & SSE (`/api/*`, `/v2/*`, `/uploads/*`): NEVER intercepted or cached by SW —
- *   all API routing and failover are controlled explicitly by `connectivityManager`.
+ * - Precaches the app shell, logos, icons, and `/offline.html`.
+ * - Uses safe update activation (`SKIP_WAITING` message from PwaUpdateBanner) so
+ *   active Cashier POS checkouts are never interrupted mid-transaction.
+ * - NEVER caches private or authenticated `/api/v2/*` responses.
  */
 
-const CACHE_NAME = 'qep-app-shell-v2';
-const PRECACHE_URLS = ['/', '/index.html', '/queen-logo.png', '/manifest.webmanifest'];
+const CACHE_NAME = 'qep-app-shell-v3';
+const PRECACHE_URLS = [
+  '/',
+  '/index.html',
+  '/offline.html',
+  '/queen-logo.png',
+  '/favicon.png',
+  '/manifest.webmanifest',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
-      .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -39,7 +48,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept API, SSE, or cross-origin backend calls
+  // Never intercept or cache API, SSE, or cross-origin backend calls
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
@@ -49,7 +58,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // SPA navigation requests: Network-first -> fallback to cached `/index.html`
+  // SPA navigation requests: Network-first -> cached `/index.html` -> `/offline.html`
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -61,19 +70,22 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(async () => {
-          const cached = await caches.match('/index.html');
-          return cached || Response.error();
+          const cachedIndex = await caches.match('/index.html');
+          if (cachedIndex) return cachedIndex;
+          const offlinePage = await caches.match('/offline.html');
+          return offlinePage || Response.error();
         })
     );
     return;
   }
 
-  // Versioned Vite assets (`/assets/*`) & icons: Cache-first
+  // Versioned Vite assets (`/assets/*`), icons & fonts: Cache-first
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.ico') ||
-    url.pathname.endsWith('.woff2')
+    url.pathname.endsWith('.woff2') ||
+    url.pathname.endsWith('.webmanifest')
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {
