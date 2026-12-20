@@ -1,12 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
 import { apiClient } from '../../../lib/apiClient';
-import {
-  getValidOfflineStaffSession,
-  unlockOfflineStaffSession,
-} from '../../../auth/offlineAuth';
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
 import type { ApiResponse, AuthTokens } from '../../../types';
@@ -15,56 +11,12 @@ import queenLogo from '../../../assets/queen-logo.png';
 export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [offlinePin, setOfflinePin] = useState('');
-  const [offlineCandidate, setOfflineCandidate] = useState<{
-    email: string;
-    name: string;
-    hasPin: boolean;
-  } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { login } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-
-  useEffect(() => {
-    void getValidOfflineStaffSession().then((sess) => {
-      if (sess) {
-        setOfflineCandidate({
-          email: sess.email,
-          name: sess.name,
-          hasPin: Boolean(sess.pinHash),
-        });
-      }
-    });
-  }, []);
-
-  const handleOfflineUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!offlineCandidate) return;
-    setError('');
-    setLoading(true);
-    try {
-      const profile = await unlockOfflineStaffSession(
-        offlineCandidate.email,
-        offlineCandidate.hasPin ? offlinePin : undefined
-      );
-      login(profile);
-      toast.success(`Offline mode unlocked for ${profile.name}`);
-      const roleRoutes: Record<string, string> = {
-        super_admin: '/admin/overview',
-        admin: '/admin/overview',
-        cashier: '/pos',
-        kitchen: '/kitchen',
-      };
-      navigate(roleRoutes[profile.role] || '/pos');
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Offline unlock failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,32 +135,6 @@ export const LoginPage: React.FC = () => {
               </Link>
             </p>
           </div>
-
-          {offlineCandidate && (
-            <form
-              onSubmit={handleOfflineUnlock}
-              className="mt-5 pt-4 border-t border-[var(--color-border)] space-y-3"
-            >
-              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                <strong>Offline Staff Unlock Available:</strong> Resume local IndexedDB POS/Admin
-                operations as <strong>{offlineCandidate.name}</strong> ({offlineCandidate.email})
-                if internet is down.
-              </div>
-              {offlineCandidate.hasPin && (
-                <Input
-                  label="Offline Unlock PIN"
-                  type="password"
-                  value={offlinePin}
-                  onChange={(e) => setOfflinePin(e.target.value)}
-                  placeholder="Enter 4-8 digit offline PIN"
-                  required
-                />
-              )}
-              <Button type="submit" variant="outline" fullWidth size="md" loading={loading}>
-                Unlock Offline Mode
-              </Button>
-            </form>
-          )}
         </div>
 
         <p className="text-center text-[var(--text-xs)] text-[var(--color-text-muted)] mt-6">

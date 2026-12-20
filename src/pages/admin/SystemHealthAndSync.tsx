@@ -122,7 +122,7 @@ export const SystemHealthAndSync: React.FC = () => {
     return (
       <div className="py-20 flex flex-col items-center justify-center bg-white rounded-xl border border-stone-200">
         <div className="w-8 h-8 border-2 border-[#8B1E1E] border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-xs text-stone-500 font-medium">Loading Offline Sync & Continuity Status…</p>
+        <p className="text-xs text-stone-500 font-medium">Loading System Health & Sync Status…</p>
       </div>
     );
   }
@@ -185,8 +185,8 @@ export const SystemHealthAndSync: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Offline Sync & LAN Continuity"
-        description="Monitor local browser IndexedDB outbox, synchronisation queues, storage quota, and order/inventory reconciliation"
+        title="System Health & Sync"
+        description="Monitor local storage outbox, synchronisation queues, storage quota, and order/inventory reconciliation"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button

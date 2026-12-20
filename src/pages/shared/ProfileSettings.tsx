@@ -2,9 +2,8 @@ import React, { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useUI } from "../../context/UIContext";
 import { apiClient } from "../../services/apiClient";
-import { setOfflineUnlockPin } from "../../auth/offlineAuth";
 import imageCompression from "browser-image-compression";
-import { User, Mail, Phone, MapPin, Lock, Camera, KeyRound, ShieldCheck } from "lucide-react";
+import { User, Mail, Phone, MapPin, Lock, Camera, KeyRound } from "lucide-react";
 import { PageHeader, Badge } from "../../components/ui";
 import { Input } from "../../components/ui/Input";
 import { Button } from "../../components/ui/Button";
@@ -24,8 +23,6 @@ export const ProfileSettings: React.FC = () => {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [offlinePin, setOfflinePin] = useState("");
-  const [savingPin, setSavingPin] = useState(false);
 
   // Loading states
   const [updatingProfile, setUpdatingProfile] = useState(false);
@@ -381,59 +378,6 @@ export const ProfileSettings: React.FC = () => {
               </div>
             </form>
           </div>
-
-          {/* Offline Terminal Unlock PIN Card */}
-          {profile && ['super_admin', 'admin', 'cashier', 'kitchen'].includes(profile.role) && (
-            <div className="bg-white rounded-xl border border-stone-200 p-5 sm:p-6">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-800 flex items-center justify-center">
-                  <ShieldCheck size={16} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-stone-900">Offline Terminal Unlock PIN</h3>
-                  <p className="text-xs text-stone-500">
-                    Optional 4–8 digit PIN stored as a salted SHA-256 hash in local IndexedDB for offline shift unlock (valid up to 72 hours after Cloud login).
-                  </p>
-                </div>
-              </div>
-
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!profile?.uid) return;
-                  if (offlinePin.trim().length < 4 || offlinePin.trim().length > 8) {
-                    showToast("Offline PIN must be 4 to 8 characters", "error");
-                    return;
-                  }
-                  setSavingPin(true);
-                  try {
-                    await setOfflineUnlockPin(profile.uid, offlinePin.trim());
-                    setOfflinePin("");
-                    showToast("Offline unlock PIN saved on this terminal", "success");
-                  } catch (err: any) {
-                    showToast(err?.message || "Failed to save offline PIN", "error");
-                  } finally {
-                    setSavingPin(false);
-                  }
-                }}
-                className="flex flex-col sm:flex-row gap-3 items-end"
-              >
-                <div className="w-full sm:max-w-xs">
-                  <Input
-                    label="New Offline PIN"
-                    type="password"
-                    inputMode="numeric"
-                    placeholder="4–8 digits"
-                    value={offlinePin}
-                    onChange={(e) => setOfflinePin(e.target.value)}
-                  />
-                </div>
-                <Button type="submit" variant="outline" size="md" loading={savingPin}>
-                  Save Offline PIN
-                </Button>
-              </form>
-            </div>
-          )}
         </div>
       </div>
 

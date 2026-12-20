@@ -40,15 +40,15 @@ const STATE_META: Record<
     icon: Server,
   },
   offline_local_active: {
-    label: 'Internet Offline • Local LAN Operation',
-    shortLabel: 'LAN Offline Mode',
+    label: 'Connection Interrupted • Reconnecting…',
+    shortLabel: 'Reconnecting',
     classes: 'bg-amber-50 text-amber-900 border-amber-300',
     dotClass: 'bg-amber-600',
     icon: Server,
   },
   local_unavailable: {
     label: 'Connection Lost • Retrying…',
-    shortLabel: 'Offline',
+    shortLabel: 'Disconnected',
     classes: 'bg-red-50 text-red-800 border-red-200',
     dotClass: 'bg-red-500 animate-pulse',
     icon: WifiOff,
@@ -150,17 +150,11 @@ export const ConnectivityStatusPill: React.FC = () => {
             </div>
             {snap.pendingOutboxCount > 0 && (
               <div className="flex justify-between text-amber-700 font-medium">
-                <span>Pending Local Sync:</span>
+                <span>Pending Sync:</span>
                 <span>{snap.pendingOutboxCount} event(s)</span>
               </div>
             )}
           </div>
-
-          {snap.activeOrigin === 'local' && (
-            <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
-              Operating on restaurant Local LAN server. Cash orders and kitchen updates are saved locally and will sync automatically when Starlink internet returns. Online Paystack payments are paused while offline.
-            </div>
-          )}
 
           {isAdmin && (
             <form onSubmit={handleSaveLanUrl} className="pt-2 border-t border-stone-100 space-y-1.5">
