@@ -32,5 +32,6 @@ COPY . /var/www/html
 RUN mkdir -p /var/www/html/uploads && chown -R www-data:www-data /var/www/html/uploads
 
 # Support dynamic $PORT injected by Render, Koyeb, Railway, or Fly.io
+# Run idempotent migrations on startup before launching Apache
 EXPOSE 8080
-CMD ["/bin/bash", "-c", "PORT=${PORT:-8080}; sed -i \"s/Listen 80/Listen ${PORT}/\" /etc/apache2/ports.conf && sed -i \"s/:80>/:${PORT}>/\" /etc/apache2/sites-available/000-default.conf && apache2-foreground"]
+CMD ["/bin/bash", "-c", "PORT=${PORT:-8080}; sed -i \"s/Listen 80/Listen ${PORT}/\" /etc/apache2/ports.conf && sed -i \"s/:80>/:${PORT}>/\" /etc/apache2/sites-available/000-default.conf && (php v2/migrations/add_bandwidth_phase_indexes.php || true) && (php v2/migrations/add_offline_sync_support.php || true) && apache2-foreground"]
