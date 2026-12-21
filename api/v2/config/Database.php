@@ -33,14 +33,27 @@ class Database
             );
 
             try {
-                self::$instance = new PDO($dsn, $config['user'], $config['password'], [
+                $options = [
                     PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES   => false,
                     PDO::ATTR_PERSISTENT         => false,
                     PDO::ATTR_TIMEOUT            => 5,
                     PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci",
-                ]);
+                ];
+
+                $sslCa = getenv('DB_SSL_CA') ?: '';
+                $sslMode = strtolower((string) (getenv('DB_SSL') ?: ''));
+                if ($sslCa !== '' && file_exists($sslCa)) {
+                    $options[PDO::MYSQL_ATTR_SSL_CA] = $sslCa;
+                } elseif ($sslMode === 'true' || $sslMode === '1' || $sslMode === 'required') {
+                    if (file_exists('/etc/ssl/certs/ca-certificates.crt')) {
+                        $options[PDO::MYSQL_ATTR_SSL_CA] = '/etc/ssl/certs/ca-certificates.crt';
+                    }
+                    $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+                }
+
+                self::$instance = new PDO($dsn, $config['user'], $config['password'], $options);
             } catch (PDOException $e) {
                 if (PHP_SAPI === 'cli') {
                     echo "\n[ERROR] Database connection failed:\n";

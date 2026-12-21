@@ -1,0 +1,6 @@
+.env
+.env.*
+production_database_dump.sql
+*.zip
+*.log
+v2/tests/
