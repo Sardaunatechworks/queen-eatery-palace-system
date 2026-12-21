@@ -7,7 +7,7 @@
  * - NEVER caches private or authenticated `/api/v2/*` responses.
  */
 
-const CACHE_NAME = 'qep-app-shell-v3';
+const CACHE_NAME = 'qep-app-shell-v4';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -63,9 +63,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          if (res.ok) {
+          if (res && res.status === 200 && res.type === 'basic') {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put('/index.html', clone))
+              .catch(() => {});
           }
           return res;
         })
@@ -91,9 +94,12 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((res) => {
-          if (res.ok) {
+          if (res && res.status === 200 && res.type === 'basic') {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, clone))
+              .catch(() => {});
           }
           return res;
         });
